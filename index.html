@@ -300,7 +300,22 @@ function getCreditConsolidatedData(clientId,mode='owed'){
 }
 
 
-function viewCreditConsolidated(clientId,mode='owed'){
+async function refreshCreditConsolidatedSource(){
+ if(!cloudReady||!currentCompanyId||cloudConflict){toast('No se puede verificar la información actual de la nube. No se generó el consolidado para evitar omitir facturas.');return false}
+ try{
+  if(cloudSaveTimer){clearTimeout(cloudSaveTimer);cloudSaveTimer=null;await cloudSave()}
+  let waits=0;
+  while((cloudSaveInFlight||cloudSaveQueued)&&waits<200){await new Promise(resolve=>setTimeout(resolve,50));waits++}
+  if(cloudSaveInFlight||cloudSaveQueued||!cloudReady||cloudConflict){toast('La sincronización no terminó correctamente. No se generó el consolidado; vuelve a intentarlo cuando Ventara esté sincronizado.');return false}
+  const result=await supabaseClient.from('ventara_state').select('state,updated_at').eq('company_id',currentCompanyId).maybeSingle();
+  if(result.error||!result.data?.state){console.error('[VENTARA] No se pudo verificar la fuente del consolidado:',result.error);toast('No fue posible verificar las facturas guardadas en la nube. No se generó el consolidado.');return false}
+  db=result.data.state;
+  db.settings=db.settings||seed.settings;db.users=db.users||[];db.heldSales=db.heldSales||[];db.clients=db.clients||[];db.products=db.products||[];db.sales=db.sales||[];db.purchases=db.purchases||[];db.payments=db.payments||[];db.expenses=db.expenses||[];db.quotes=db.quotes||[];db.orders=db.orders||[];db.kardex=db.kardex||[];db.audit=db.audit||[];db.cash=db.cash||structuredClone(seed.cash);
+  cloudUpdatedAt=result.data.updated_at||cloudUpdatedAt;localSave();return true;
+ }catch(error){console.error('[VENTARA] Error verificando facturas para consolidado:',error);toast('Error al verificar las facturas en la nube. No se generó el consolidado para proteger el cobro.');return false}
+}
+async function viewCreditConsolidated(clientId,mode='owed'){
+ if(!(await refreshCreditConsolidatedSource()))return;
  const data=getCreditConsolidatedData(clientId,mode);if(!data)return toast('Cliente no encontrado');
  const rows=data.items.length?data.items.map(i=>`<tr><td>${escapeVentaraText(i.name)}</td><td style="text-align:center">${i.qty}</td><td style="text-align:right"><b>${money(i.total)}</b></td></tr>`).join(''):'<tr><td colspan="3" class="empty">No hay productos registrados para esta vista.</td></tr>';
  const invoiceRows=data.sales.length?data.sales.map(s=>`<tr><td><b>${escapeVentaraText(s.number||s.invoiceNumber||s.id||'—')}</b></td><td>${escapeVentaraText(s.date||'—')}</td><td style="text-align:right">${money(Number(s.total)||0)}</td><td style="text-align:right">${money(creditInvoicePaid(s))}</td><td style="text-align:right"><b>${money(creditInvoiceBalance(s))}</b></td></tr>`).join(''):'<tr><td colspan="5" class="empty">No hay facturas para esta vista.</td></tr>';
@@ -311,7 +326,8 @@ function viewCreditConsolidated(clientId,mode='owed'){
  openModal(`<div class="head" style="margin-bottom:12px"><div><h2>Consolidado de crédito</h2><p class="muted">${escapeVentaraText(data.client.name)} · ${escapeVentaraText(data.client.doc||'Sin documento')}</p></div><button class="btn" onclick="closeModal()">Cerrar</button></div><div class="actions" style="margin-bottom:12px;align-items:center;justify-content:space-between"><div class="actions">${tabs}</div><button class="btn primary" onclick="printCreditConsolidated('${clientId}','${mode}')">🖨 Imprimir / PDF</button></div><div id="creditConsolidatedPrint" class="card print-area" style="box-shadow:none;border:1px solid var(--border);max-width:720px;margin:auto"><div style="text-align:center"><h2 style="margin:0">${escapeVentaraText(db.settings.business)}</h2><p class="muted" style="margin:4px 0">${escapeVentaraText(db.settings.nit||'')} · ${escapeVentaraText(db.settings.city||'')}</p><h3 style="margin:14px 0 4px">${heading}</h3><p class="muted" style="margin:4px 0">${today()}</p></div><hr><div class="grid cols2" style="gap:8px"><div><b>Cliente</b><br>${escapeVentaraText(data.client.name||'—')}<br><span class="muted">${escapeVentaraText(data.client.doc||'Sin documento')}</span></div><div><b>Facturas incluidas</b><br>${data.sales.length}</div></div><h4 style="margin:18px 0 8px">Facturas incluidas en este consolidado</h4><div class="tablewrap"><table class="table"><thead><tr><th>Factura</th><th>Fecha</th><th style="text-align:right">Total</th><th style="text-align:right">Abonado</th><th style="text-align:right">Saldo</th></tr></thead><tbody>${invoiceRows}</tbody></table></div><div style="max-width:360px;margin:16px 0 0 auto"><div class="totalline"><span>Total compras</span><b>${money(data.totalPurchases)}</b></div><div class="totalline"><span>Abonos registrados</span><b>${money(data.paid)}</b></div><div class="totalline grand"><span>SALDO PENDIENTE DEL CLIENTE</span><b>${money(data.balance)}</b></div></div><button type="button" class="btn" style="width:100%;margin-top:16px;text-align:left" onclick="toggleCreditConsolidatedProducts()">＋ Ver productos y cantidades del consolidado</button><div id="creditConsolidatedProducts" hidden><div class="tablewrap" style="margin-top:12px"><table class="table"><thead><tr><th>Producto</th><th style="text-align:center">Cant.</th><th style="text-align:right">Total</th></tr></thead><tbody>${rows}</tbody></table></div></div><p class="muted" style="margin-top:18px">${note}</p></div>`);
 }
 function toggleCreditConsolidatedProducts(){const box=document.getElementById('creditConsolidatedProducts');const btn=box&&box.previousElementSibling;if(!box||!btn)return;const opening=box.hidden;box.hidden=!opening;btn.textContent=(opening?'− Ocultar':'＋ Ver')+' productos y cantidades del consolidado';}
-function printCreditConsolidated(clientId,mode='owed'){
+async function printCreditConsolidated(clientId,mode='owed'){
+ if(!(await refreshCreditConsolidatedSource()))return;
  const data=getCreditConsolidatedData(clientId,mode);if(!data)return toast('Cliente no encontrado');
  const w=window.open('','_blank','width=1000,height=800');if(!w)return toast('El navegador bloqueó la ventana de impresión');
  const heading=mode==='total'?'CONSOLIDADO TOTAL':mode==='paid'?'CONSOLIDADO PAGADO':'CONSOLIDADO ADEUDADO';
