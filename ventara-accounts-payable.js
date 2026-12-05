@@ -494,6 +494,9 @@
     const idx=d.accountsPayable.findIndex(r=>String(r?.id)===String(idv));
     if(idx<0)return notify('No se encontró la cuenta por pagar.');
     const r=d.accountsPayable[idx];
+    const hasPayments=(Array.isArray(r.abonos)&&r.abonos.length>0)||paid(r)>0;
+    if(hasPayments){notify('No se puede eliminar esta cuenta porque tiene abonos o pagos registrados. Conserva el historial y usa la opción Ver para revisarlo.');return;}
+    if(r.sourcePurchaseId){notify('No se puede eliminar esta cuenta porque está vinculada a una compra. Primero debe conciliarse la compra y su obligación.');return;}
     if(!confirm('¿Está seguro de eliminar la cuenta por pagar: '+(r.invoice||'este registro')+'?'))return;
     const supplier=suppliers().find(s=>String(s?.id)===String(r.supplierId));
     if(supplier && r.supplierBalanceTracked!==false){
