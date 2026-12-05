@@ -182,15 +182,62 @@ function saveClient(id){let c=db.clients.find(x=>x.id===id);let d={name:v('c_nam
 function clientHasFinancialHistory(id){const client=(db.clients||[]).find(c=>String(c?.id??'')===String(id));return Math.abs(Number(client?.balance)||0)>0.005||(db.sales||[]).some(s=>String(s?.clientId??'')===String(id))||(db.payments||[]).some(p=>String(p?.clientId??'')===String(id))}
 function deleteClient(id){let c=db.clients.find(x=>x.id===id);if(!c)return;if(c.id==='c1'||String(c.name||'').trim().toLowerCase()==='consumidor final')return toast('Consumidor final no se puede eliminar');if(clientHasFinancialHistory(id))return toast('No se puede eliminar: este cliente tiene facturas o abonos en su historial. Conserva el cliente para proteger la cartera.');if(!confirm('¿Estás seguro de eliminar este cliente?'))return;db.clients=db.clients.filter(x=>x.id!==id);if(posClient===id)posClient='c1';save();renderClients();toast('Cliente eliminado')}
 function deleteCreditLine(id){let c=db.clients.find(x=>x.id===id);if(!c)return;if(clientHasFinancialHistory(id))return toast('No se puede eliminar esta línea: el cliente tiene facturas o abonos asociados. Conserva el historial y modifica solo las condiciones del crédito.');let pending=Number(c.balance||0);let message=pending>0?'Este cliente tiene saldo pendiente de '+money(pending)+'. ¿Deseas continuar?':'¿Eliminar la línea de crédito correspondiente a este cliente?';if(!confirm(message))return;db.clients=db.clients.filter(x=>x.id!==id);if(posClient===id)posClient='c1';save();renderReceivables();toast('Línea de crédito eliminada')}
+
+let orphanReconcileBackups=new Set();
+function getOrphanClientGroups(){
+ const known=new Set((db.clients||[]).map(c=>String(c.id))),groups=new Map();
+ (db.sales||[]).filter(s=>isCreditSale(s)&&s.clientId!=null&&!known.has(String(s.clientId))).forEach(s=>{const id=String(s.clientId);if(!groups.has(id))groups.set(id,{id,sales:[],payments:[]});groups.get(id).sales.push(s)});
+ (db.payments||[]).filter(p=>p.clientId!=null&&!known.has(String(p.clientId))).forEach(p=>{const id=String(p.clientId);if(!groups.has(id))groups.set(id,{id,sales:[],payments:[]});groups.get(id).payments.push(p)});
+ return [...groups.values()].sort((a,b)=>a.id.localeCompare(b.id));
+}
+function orphanPaymentIsAllocated(p){return Array.isArray(p?.allocations)&&p.allocations.some(a=>(Number(a?.value)||0)>0)}
+function downloadOrphanClientBackup(id,selectId){
+ if(currentUser?.role!=='Administrador')return toast('Solo el administrador puede preparar esta conciliación.');
+ const g=getOrphanClientGroups().find(x=>x.id===String(id)),targetId=document.getElementById(selectId)?.value||'',target=(db.clients||[]).find(c=>String(c.id)===targetId);
+ if(!g)return toast('Este grupo ya no está pendiente.');if(!target)return toast('Selecciona primero el cliente correcto.');
+ const payload={type:'VENTARA_BACKUP_CONCILIACION_CLIENTE',createdAt:new Date().toISOString(),sourceClientId:g.id,targetClient:{id:target.id,name:target.name,doc:target.doc},sales:g.sales,payments:g.payments};
+ const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download='respaldo_conciliacion_'+g.id+'_'+new Date().toISOString().slice(0,10)+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+ orphanReconcileBackups.add(g.id);renderOrphanClientReconciliation();toast('Respaldo descargado. Ya puedes confirmar la asociación.');
+}
+function applyOrphanClientGroup(id,selectId){
+ if(currentUser?.role!=='Administrador')return toast('Solo el administrador puede ejecutar esta conciliación.');
+ if(!cloudReady||cloudConflict)return toast('La nube no está sincronizada o hay un conflicto. No se modificó ningún registro.');
+ const g=getOrphanClientGroups().find(x=>x.id===String(id)),targetId=document.getElementById(selectId)?.value||'',target=(db.clients||[]).find(c=>String(c.id)===targetId);
+ if(!g)return toast('Este grupo ya fue conciliado o no existe.');
+ if(!orphanReconcileBackups.has(g.id))return toast('Primero descarga el respaldo del grupo.');
+ if(!target||g.id===String(target.id))return toast('Selecciona un cliente real válido.');
+ const unallocated=g.payments.filter(p=>!orphanPaymentIsAllocated(p)).length;
+ const msg='Asociar al cliente "'+target.name+'" '+g.sales.length+' factura(s) y '+g.payments.length+' abono(s) del ID histórico '+g.id+'.\n\nLas referencias y asignaciones actuales de los abonos se conservarán. '+unallocated+' abono(s) sin asignación seguirán sin asignación; no se distribuirán automáticamente entre facturas.\n\n¿Confirmas esta modificación?';
+ if(!confirm(msg))return;
+ const fresh=getOrphanClientGroups().find(x=>x.id===String(id));if(!fresh)return toast('El grupo cambió; vuelve a cargar la pantalla.');
+ fresh.sales.forEach(x=>x.clientId=target.id);fresh.payments.forEach(x=>x.clientId=target.id);
+ orphanReconcileBackups.delete(g.id);save();renderReceivables();toast('Historial asociado a '+target.name+'. Verifica saldo y consolidado.');
+}
+function renderOrphanClientReconciliation(){
+ const host=document.getElementById('orphanClientReconciliation');if(!host)return;
+ if(currentUser?.role!=='Administrador'){host.innerHTML='';return}
+ const groups=getOrphanClientGroups();
+ if(!groups.length){host.innerHTML='<div class="card" style="margin-top:16px"><h3>Conciliación de clientes históricos</h3><p class="muted">No se encontraron facturas de crédito ni abonos asociados a IDs inexistentes.</p></div>';return}
+ const opts=(db.clients||[]).filter(c=>String(c.id)!=='c1').map(c=>'<option value="'+escapeVentaraText(String(c.id))+'">'+escapeVentaraText(c.name||'Cliente sin nombre')+(c.doc?' · '+escapeVentaraText(c.doc):'')+'</option>').join('');
+ host.innerHTML='<div class="card" style="margin-top:16px;border:1px solid var(--border)"><h3>Conciliación de clientes históricos</h3><p class="muted">Revisa cada grupo y asócialo solo si identificas con certeza al cliente. Abrir esta sección no modifica datos.</p><div class="badge warn" style="margin-bottom:12px">'+groups.length+' grupo(s) pendientes</div>'+groups.map((g,i)=>{
+  const gross=g.sales.reduce((n,x)=>n+(Number(x.total)||0),0),paid=g.payments.reduce((n,p)=>n+(Number(p.amount??p.valorAbono??p.value)||0),0),sid='orphanTarget_'+i,ready=orphanReconcileBackups.has(g.id);
+  const sr=g.sales.map(x=>'<tr><td>'+escapeVentaraText(x.number||x.invoiceNumber||x.id||'—')+'</td><td>'+escapeVentaraText(x.date||'—')+'</td><td>'+money(Number(x.total)||0)+'</td><td>'+escapeVentaraText(x.status||'—')+'</td></tr>').join('');
+  const pr=g.payments.map(p=>'<tr><td>'+escapeVentaraText(p.refFactura??p.invoiceRef??p.facturaRef??p.reference??'Sin referencia')+'</td><td>'+escapeVentaraText(p.date||p.fechaAbono||p.fecha||'—')+'</td><td>'+money(Number(p.amount??p.valorAbono??p.value)||0)+'</td><td>'+(orphanPaymentIsAllocated(p)?'Con asignación':'Sin asignación')+'</td></tr>').join('');
+  return '<details style="border-top:1px solid var(--border);padding:12px 0"><summary style="cursor:pointer;font-weight:700">ID '+escapeVentaraText(g.id)+' · '+g.sales.length+' factura(s) · '+g.payments.length+' abono(s) · '+money(gross)+'</summary><div class="grid cols2" style="margin-top:12px"><div><b>Facturas de crédito</b>'+table(['Factura','Fecha','Total','Estado'],sr,'No hay facturas')+'</div><div><b>Abonos</b>'+table(['Referencia','Fecha','Valor','Asignación'],pr,'No hay abonos')+'</div></div><p class="muted">Abonos registrados: <b>'+money(paid)+'</b>. Los abonos sin asignación no se aplicarán automáticamente a facturas.</p><div class="actions" style="align-items:end"><div class="field" style="min-width:240px;flex:1"><label>Cliente real correspondiente</label><select id="'+sid+'"><option value="">Selecciona el cliente</option>'+opts+'</select></div><button class="btn" onclick="downloadOrphanClientBackup(\''+g.id+'\',\''+sid+'\')">Descargar respaldo</button><button class="btn primary" '+(ready?'':'disabled')+' onclick="applyOrphanClientGroup(\''+g.id+'\',\''+sid+'\')">Confirmar asociación</button></div><p class="muted">'+(ready?'Respaldo descargado; asociación habilitada.':'Descarga primero el respaldo para habilitar la asociación.')+'</p></details>';
+ }).join('')+'</div>';
+}
 function renderReceivables(){
  let debtors=db.clients.filter(c=>creditClientUnifiedBalance(c.id)>0),total=debtors.reduce((a,c)=>a+creditClientUnifiedBalance(c.id),0);
  const creditClientIds=new Set((db.sales||[]).filter(s=>isCreditSale(s)).map(s=>String(s.clientId)));
  const clientOptions=db.clients.filter(c=>creditClientIds.has(String(c.id))).map(c=>'<option value="'+String(c.id).replace(/&/g,'&amp;').replace(/"/g,'&quot;')+'">'+escapeVentaraText(c.name||'Cliente sin nombre')+(c.doc?' · '+escapeVentaraText(c.doc):'')+'</option>').join('');
  document.getElementById('receivables').innerHTML=pageHead('Fiados / Crédito','La libreta de fiados digital de VENTARA',`<button class="btn primary" onclick="openClientModal()">+ Nueva línea de crédito</button><button class="btn" onclick="exportTotalCreditPortfolio()">Exportar cartera total a Excel</button>`)+
- `<div class="grid cols3"><div class="card kpi"><div class="label">Total fiado</div><div class="value">${money(total)}</div></div><div class="card kpi"><div class="label">Clientes con saldo</div><div class="value">${debtors.length}</div></div><div class="card kpi"><div class="label">Líneas habilitadas</div><div class="value">${db.clients.filter(c=>c.creditEnabled).length}</div></div></div>
+ `<div class="grid cols3"><div class="card kpi"><div class="label">Total fiado</div><div class="value">${money(total)}</div></div><div class="card kpi"><div class="label">Clientes con saldo</div><div class="value">${debtors.length}</div></div><div class="card kpi"><div class="label">Líneas habilitadas</div><div class="value">${db.clients.filter(c=>c.creditEnabled).length}</div></div></div>${currentUser?.role==='Administrador'?'<div id="orphanClientReconciliation"></div>':''}
  <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Buscar facturas de crédito</h3><p class="muted">Selecciona un cliente y, si lo necesitas, limita la búsqueda por fecha y estado. Esta consulta no modifica facturas ni abonos.</p><div class="actions" style="align-items:end"><div class="field" style="min-width:220px;flex:1"><label>Cliente</label><select id="creditQueryClient"><option value="">Selecciona un cliente</option>${clientOptions}</select></div><div class="field" style="min-width:145px"><label>Desde</label><input id="creditQueryFrom" type="date"></div><div class="field" style="min-width:145px"><label>Hasta</label><input id="creditQueryTo" type="date"></div><div class="field" style="min-width:160px"><label>Estado</label><select id="creditQueryStatus"><option value="all">Todos</option><option value="pending">Pendientes y parciales</option><option value="paid">Pagadas</option></select></div><button class="btn primary" onclick="filterCreditInvoiceQuery()">Filtrar</button><button class="btn" onclick="clearCreditInvoiceQuery()">Limpiar filtros</button></div><div id="creditQueryResults" style="margin-top:12px"><div class="empty">Selecciona un cliente y pulsa Filtrar para consultar sus facturas.</div></div></div>
  <div class="card" style="margin-top:16px">${table(['Cliente','Límite','Saldo','Disponible','Plazo','Acción'],db.clients.filter(c=>c.creditEnabled||creditClientUnifiedBalance(c.id)>0).map(c=>{const shownBalance=creditClientUnifiedBalance(c.id);return `<tr><td><b>${escapeVentaraText(c.name||'')}</b><br><small class="muted">${escapeVentaraText(c.doc||'')}</small></td><td>${money(c.credit)}</td><td>${money(shownBalance)}</td><td>${money(Math.max(0,(c.credit||0)-shownBalance))}</td><td>${c.creditDays??0} días</td><td><button class="btn sm" onclick="openPaymentModal('${c.id}')">Abonar</button> <button class="btn sm" onclick="openClientModal('${c.id}')">Editar</button> <button class="btn sm" onclick="openCreditInvoices('${c.id}')">Facturas</button> <button class="btn sm" onclick="viewClientPaymentHistory('${c.id}')">Ver histórico</button> <button class="btn sm danger" onclick="deleteCreditLine('${c.id}')">Eliminar</button></td></tr>`}).join(''),'No hay líneas de crédito configuradas')}</div>`;
+ renderOrphanClientReconciliation();
 }
+
 function filterCreditInvoiceQuery(){
  const clientId=v('creditQueryClient'),from=v('creditQueryFrom'),to=v('creditQueryTo'),status=v('creditQueryStatus')||'all',el=document.getElementById('creditQueryResults');
  if(!el)return;
