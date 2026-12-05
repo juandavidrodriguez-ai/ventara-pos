@@ -303,10 +303,12 @@ function getCreditConsolidatedData(clientId,mode='owed'){
 async function refreshCreditConsolidatedSource(){
  if(!cloudReady||!currentCompanyId||cloudConflict){toast('No se puede verificar la información actual de la nube. No se generó el consolidado para evitar omitir facturas.');return false}
  try{
+  const hadPendingSave=!!cloudSaveTimer||cloudSaveInFlight||cloudSaveQueued,previousCloudUpdatedAt=cloudUpdatedAt;
   if(cloudSaveTimer){clearTimeout(cloudSaveTimer);cloudSaveTimer=null;await cloudSave()}
   let waits=0;
   while((cloudSaveInFlight||cloudSaveQueued)&&waits<200){await new Promise(resolve=>setTimeout(resolve,50));waits++}
   if(cloudSaveInFlight||cloudSaveQueued||!cloudReady||cloudConflict){toast('La sincronización no terminó correctamente. No se generó el consolidado; vuelve a intentarlo cuando Ventara esté sincronizado.');return false}
+  if(hadPendingSave&&cloudUpdatedAt===previousCloudUpdatedAt){toast('Hay cambios locales que no se pudieron confirmar en la nube. No se generó el consolidado para evitar perder o excluir información.');return false}
   const result=await supabaseClient.from('ventara_state').select('state,updated_at').eq('company_id',currentCompanyId).maybeSingle();
   if(result.error||!result.data?.state){console.error('[VENTARA] No se pudo verificar la fuente del consolidado:',result.error);toast('No fue posible verificar las facturas guardadas en la nube. No se generó el consolidado.');return false}
   db=result.data.state;
