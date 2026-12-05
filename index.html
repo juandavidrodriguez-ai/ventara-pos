@@ -241,8 +241,8 @@ function saveCreditHistoricalPayment(saleId){
  save();closeModal();renderReceivables();toast('Pago histórico guardado; el estado y el saldo de la factura se actualizaron');
  openCreditInvoices(client.id);
 }
-function creditInvoiceStatus(sale){const total=Math.max(0,Number(sale?.total)||0),paid=creditInvoicePaid(sale);if(total>0&&paid>=total-0.005)return 'Pagada';if(paid>0)return 'Parcial';return 'Pendiente'}
-function creditInvoiceBalance(sale){return Math.max(0,(Number(sale?.total)||0)-creditInvoicePaid(sale))}
+function creditInvoiceStatus(sale){const total=Math.max(0,Number(sale?.total)||0),returned=Math.min(total,Math.max(0,Number(sale?.returnedAmount)||0)),netTotal=Math.max(0,total-returned),paid=creditInvoicePaid(sale);if(total>0&&returned>=total-0.005)return 'Devuelta';if(netTotal<=0.005||paid>=netTotal-0.005)return 'Pagada';if(paid>0)return 'Parcial';return 'Pendiente'}
+function creditInvoiceBalance(sale){const total=Math.max(0,Number(sale?.total)||0),returned=Math.min(total,Math.max(0,Number(sale?.returnedAmount)||0));return Math.max(0,total-returned-creditInvoicePaid(sale))}
 function openCreditInvoices(clientId){
  const c=db.clients.find(x=>String(x.id)===String(clientId));if(!c)return;
  const sales=getCreditClientSales(clientId).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||String(b.time||'').localeCompare(String(a.time||'')));
@@ -252,10 +252,10 @@ function openCreditInvoices(clientId){
 
 function creditInvoiceListHtml(sales,status='active'){
  if(!sales.length)return '<div class="empty">No hay facturas a crédito para este cliente.</div>';
- let visible=sales.filter(s=>status==='all'||(status==='paid'?creditInvoiceStatus(s)==='Pagada':creditInvoiceStatus(s)!=='Pagada'));
+ let visible=sales.filter(s=>status==='all'||(status==='paid'?['Pagada','Devuelta'].includes(creditInvoiceStatus(s)):!['Pagada','Devuelta'].includes(creditInvoiceStatus(s))));
  if(!visible.length)return '<div class="empty">No hay facturas para el filtro seleccionado.</div>';
  return table(['Factura','Fecha','Total','Abonado','Saldo','Estado','Acción'],visible.map(s=>{
-  let paid=creditInvoicePaid(s),saldo=creditInvoiceBalance(s),estado=creditInvoiceStatus(s),badge=estado==='Pagada'?'green':estado==='Parcial'?'warn':'';
+  let paid=creditInvoicePaid(s),saldo=creditInvoiceBalance(s),estado=creditInvoiceStatus(s),badge=['Pagada','Devuelta'].includes(estado)?'green':estado==='Parcial'?'warn':'';
   let actions='<button class="btn sm primary" onclick="viewCreditInvoice(\''+s.id+'\')">Ver factura</button> <button class="btn sm" onclick="viewCreditConsolidated(\''+s.clientId+'\')">Consolidado</button>';
   if(estado!=='Pagada')actions+=' <button class="btn sm" onclick="openCreditHistoricalPayment(\''+s.id+'\')">Registrar pago</button>';
   return '<tr><td><b>'+(s.number||s.id)+'</b></td><td>'+(s.date||'—')+'</td><td><b>'+money(s.total||0)+'</b></td><td>'+money(paid)+'</td><td><b>'+money(saldo)+'</b></td><td><span class="badge '+badge+'">'+estado+'</span></td><td>'+actions+'</td></tr>';
