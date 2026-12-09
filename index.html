@@ -447,9 +447,10 @@ function downloadOrphanClientBackup(id,selectId){
  a.href=url;a.download='respaldo_conciliacion_'+g.id+'_'+new Date().toISOString().slice(0,10)+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
  orphanReconcileBackups.set(g.id,String(target.id));renderOrphanClientReconciliation();toast('Respaldo descargado. Ya puedes confirmar la asociación.');
 }
-function applyOrphanClientGroup(id,selectId){
+async function applyOrphanClientGroup(id,selectId){
  if(currentUser?.role!=='Administrador')return toast('Solo el administrador puede ejecutar esta conciliación.');
  if(!cloudReady||cloudConflict)return toast('La nube no está sincronizada o hay un conflicto. No se modificó ningún registro.');
+ if(creditMutationInFlight||catalogMutationInFlight)return toast('Hay otra operación financiera en curso. Espera la confirmación.');
  const g=getOrphanClientGroups().find(x=>x.id===String(id)),targetId=document.getElementById(selectId)?.value||'',target=(db.clients||[]).find(c=>String(c.id)===targetId);
  if(!g)return toast('Este grupo ya fue conciliado o no existe.');
  if(orphanReconcileBackups.get(g.id)!==String(target?.id??''))return toast('El cliente seleccionado cambió. Descarga nuevamente el respaldo para ese cliente.');
@@ -458,8 +459,18 @@ function applyOrphanClientGroup(id,selectId){
  const msg='Asociar al cliente "'+target.name+'" '+g.sales.length+' factura(s) y '+g.payments.length+' abono(s) del ID histórico '+g.id+'.\n\nLas referencias y asignaciones actuales de los abonos se conservarán. '+unallocated+' abono(s) sin asignación seguirán sin asignación; no se distribuirán automáticamente entre facturas.\n\n¿Confirmas esta modificación?';
  if(!confirm(msg))return;
  const fresh=getOrphanClientGroups().find(x=>x.id===String(id));if(!fresh)return toast('El grupo cambió; vuelve a cargar la pantalla.');
- fresh.sales.forEach(x=>x.clientId=target.id);fresh.payments.forEach(x=>x.clientId=target.id);
- orphanReconcileBackups.delete(g.id);save();renderReceivables();toast('Historial asociado a '+target.name+'. Verifica saldo y consolidado.');
+ const before=structuredClone(db),saleIds=fresh.sales.map(x=>String(x.id)),paymentIds=fresh.payments.map(x=>String(x.id));
+ catalogMutationInFlight=true;
+ try{
+  fresh.sales.forEach(x=>x.clientId=target.id);fresh.payments.forEach(x=>x.clientId=target.id);
+  const synced=await persistCriticalChange(before,state=>
+   saleIds.every(saleId=>(state.sales||[]).some(x=>String(x.id)===saleId&&String(x.clientId)===String(target.id)))&&
+   paymentIds.every(paymentId=>(state.payments||[]).some(x=>String(x.id)===paymentId&&String(x.clientId)===String(target.id)))
+  );
+  if(!synced){renderReceivables();return toast('La conciliación no se confirmó en la nube. Las facturas y abonos conservaron su cliente anterior.')}
+  orphanReconcileBackups.delete(g.id);renderReceivables();toast('Historial asociado y confirmado en la nube con '+target.name+'. Verifica saldo y consolidado.');
+ }catch(error){db=before;localSave();console.error('[VENTARA] Error al conciliar cliente histórico:',error);renderReceivables();toast('No se pudo confirmar la conciliación. No se reasignó el historial.')}
+ finally{catalogMutationInFlight=false}
 }
 function renderOrphanClientReconciliation(){
  const host=document.getElementById('orphanClientReconciliation');if(!host)return;
