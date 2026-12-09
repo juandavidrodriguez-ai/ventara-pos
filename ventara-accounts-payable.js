@@ -9,6 +9,7 @@
   const TAB_KEY='__ventaraPayablesView';
   const WRAP_KEY='__ventaraPayablesRenderWrapped';
   const STATES=['Pendiente','Abono parcial','Vencido','Pagado'];
+  let mutationInFlight=false;
 
   const getDb=()=>{try{if(typeof db!=='undefined'&&db && typeof db==='object')return db;return window.db||null}catch(_){try{return window.db||null}catch(__){return null}}};
   const notify=(m)=>{try{if(typeof window.toast==='function')window.toast(String(m));else alert(String(m))}catch(_){}};
@@ -76,24 +77,16 @@
     return changed;
   }
 
-  function persist(){
+  async function persist(before,confirmRemote){
     try{
-      if(typeof window.saveDb==='function'){
-        window.saveDb();
-      }else if(typeof window.save==='function'){
-        window.save();
-      }else if(typeof window.localSave==='function'){
-        window.localSave();
-      }
-      try{
-        if(typeof window.cloudSave==='function'){
-          Promise.resolve(window.cloudSave()).catch(e=>console.warn('[VENTARA] cuentas por pagar cloud save',e));
-        }
-      }catch(e){console.warn('[VENTARA] cuentas por pagar cloud save',e)}
+      if(before&&typeof window.persistCriticalChange==='function')return await window.persistCriticalChange(before,confirmRemote);
+      if(typeof window.localSave==='function')window.localSave();
+      else if(typeof window.save==='function')window.save();
+      if(typeof window.cloudSave==='function')return await window.cloudSave();
       return true;
     }catch(e){
       console.error('[VENTARA] cuentas por pagar save',e);
-      notify('No se pudo guardar la cuenta por pagar.');
+      notify('No se pudo confirmar el guardado de la cuenta por pagar.');
       return false;
     }
   }
@@ -279,8 +272,9 @@
     document.getElementById('vap_save')?.addEventListener('click',savePayable);
   }
 
-  function savePayable(){
-    const d=ensureArray();if(!d)return;
+  async function savePayable(){
+    if(mutationInFlight)return notify('Hay otra operación de cuentas por pagar en curso. Espera la confirmación.');
+    const before=structuredClone(stateDb()||{}),d=ensureArray();if(!d)return;
     const supplierId=document.getElementById('vap_supplier')?.value||'';
     const invoice=normalizeReference(document.getElementById('vap_invoice')?.value||'');
     const fecha=document.getElementById('vap_date')?.value||today();
@@ -291,13 +285,15 @@
     if(!fecha)return notify('Indica la fecha de la factura.');
     if(!due)return notify('Indica la fecha de vencimiento.');
     if(total<=0)return notify('El total debe ser mayor que cero.');
-    d.accountsPayable.unshift({id:id('cp'),supplierId,invoice,fecha,vencimiento:due,total,abonado:0,abonos:[],estado:'Pendiente',createdAt:new Date().toISOString(),createdBy:window.currentUser?.id||null,supplierBalanceTracked:true});
-    const supplier=suppliers().find(s=>String(s?.id)===String(supplierId));
-    if(supplier)supplier.balance=Number(supplier.balance||0)+total;
-    if(!persist())return;
-    closeModalSafe();
-    renderPayables();
-    notify('Cuenta por pagar registrada.');
+    const payableId=id('cp');mutationInFlight=true;
+    try{
+      d.accountsPayable.unshift({id:payableId,supplierId,invoice,fecha,vencimiento:due,total,abonado:0,abonos:[],estado:'Pendiente',createdAt:new Date().toISOString(),createdBy:window.currentUser?.id||null,supplierBalanceTracked:true});
+      const supplier=suppliers().find(s=>String(s?.id)===String(supplierId));
+      if(supplier)supplier.balance=Number(supplier.balance||0)+total;
+      const synced=await persist(before,state=>(state.accountsPayable||[]).some(x=>String(x.id)===String(payableId)));
+      if(!synced){renderPayables();return notify('La cuenta por pagar no se confirmó en la nube. No quedó registrada.')}
+      closeModalSafe();renderPayables();notify('Cuenta por pagar registrada y confirmada en la nube.');
+    }finally{mutationInFlight=false}
   }
 
   function find(idv){return ensureArray()?.accountsPayable.find(r=>String(r.id)===String(idv))||null}
@@ -322,57 +318,70 @@
     document.getElementById('vap_pay_save')?.addEventListener('click',()=>registerPayment(idv));
   }
 
-  function registerPayment(idv){
+  async function registerPayment(idv){
+    if(mutationInFlight)return notify('Hay otra operación de cuentas por pagar en curso. Espera la confirmación.');
     const r=find(idv);if(!r)return;
     normalizeRecord(r);
-    const saldo=pending(r);
-    const amount=parseMoneyInput(document.getElementById('vap_payment_amount')?.value||0);
-    const date=document.getElementById('vap_payment_date')?.value||today();
-    const method=document.getElementById('vap_payment_method')?.value||'Efectivo';
+    const saldo=pending(r),amount=parseMoneyInput(document.getElementById('vap_payment_amount')?.value||0),date=document.getElementById('vap_payment_date')?.value||today(),method=document.getElementById('vap_payment_method')?.value||'Efectivo';
     if(amount<=0)return notify('El abono debe ser mayor que cero.');
     if(amount>saldo)return notify('El abono no puede superar el saldo pendiente de '+money(saldo)+'.');
-    const fechaHora=new Date().toLocaleString('es-CO');
-    r.abonos.push({id:id('ab'),fecha:date,fechaHora,importe:amount,valorAbonado:amount,saldoRestante:Math.max(0,saldo-amount),metodo:method,createdBy:window.currentUser?.id||null});
-    r.abonado=Math.min(r.total,paid(r)+amount);
-    const supplier=suppliers().find(s=>String(s?.id)===String(r.supplierId));
-    if(supplier && r.supplierBalanceTracked!==false)supplier.balance=Math.max(0,Number(supplier.balance||0)-amount);
-    r.estado=calcState(r);
-    if(!persist())return;
-    closeModalSafe();
-    renderPayables();
-    notify((r.estado==='Pagado'?'Factura pagada completamente.':'Abono registrado correctamente.')+' Fecha y hora: '+fechaHora+' | Abonado: '+money(amount)+' | Saldo restante: '+money(pending(r)));
+    const before=structuredClone(stateDb()),fechaHora=new Date().toLocaleString('es-CO'),abonoId=id('ab');mutationInFlight=true;
+    try{
+      r.abonos.push({id:abonoId,fecha:date,fechaHora,importe:amount,valorAbonado:amount,saldoRestante:Math.max(0,saldo-amount),metodo:method,createdBy:window.currentUser?.id||null});
+      r.abonado=Math.min(r.total,paid(r)+amount);
+      const supplier=suppliers().find(s=>String(s?.id)===String(r.supplierId));
+      if(supplier&&r.supplierBalanceTracked!==false)supplier.balance=Math.max(0,Number(supplier.balance||0)-amount);
+      r.estado=calcState(r);
+      const synced=await persist(before,state=>(state.accountsPayable||[]).some(x=>String(x.id)===String(idv)&&(x.abonos||[]).some(a=>String(a.id)===String(abonoId))));
+      if(!synced){renderPayables();return notify('El abono no se confirmó en la nube. No quedó registrado.')}
+      closeModalSafe();renderPayables();
+      notify((r.estado==='Pagado'?'Factura pagada completamente.':'Abono registrado correctamente.')+' Fecha y hora: '+fechaHora+' | Abonado: '+money(amount)+' | Saldo restante: '+money(pending(r)));
+    }finally{mutationInFlight=false}
   }
 
-  function payAll(idv){
+  async function payAll(idv){
+    if(mutationInFlight)return notify('Hay otra operación de cuentas por pagar en curso. Espera la confirmación.');
     const r=find(idv);if(!r)return;
     normalizeRecord(r);
     const saldo=pending(r);if(saldo<=0)return;
     if(!confirm('¿Registrar el pago total de '+money(saldo)+' de la factura '+(r.invoice||'')+'?'))return;
-    r.abonos.push({id:id('ab'),fecha:today(),importe:saldo,metodo:'Pago total',createdBy:window.currentUser?.id||null});
-    const supplier=suppliers().find(s=>String(s?.id)===String(r.supplierId));
-    if(supplier && r.supplierBalanceTracked!==false)supplier.balance=Math.max(0,Number(supplier.balance||0)-saldo);
-    r.abonado=r.total;r.estado='Pagado';
-    if(!persist())return;
-    renderPayables();
-    notify('Factura marcada como pagada.');
+    const before=structuredClone(stateDb()),abonoId=id('ab');mutationInFlight=true;
+    try{
+      r.abonos.push({id:abonoId,fecha:today(),importe:saldo,metodo:'Pago total',createdBy:window.currentUser?.id||null});
+      const supplier=suppliers().find(s=>String(s?.id)===String(r.supplierId));
+      if(supplier&&r.supplierBalanceTracked!==false)supplier.balance=Math.max(0,Number(supplier.balance||0)-saldo);
+      r.abonado=r.total;r.estado='Pagado';
+      const synced=await persist(before,state=>(state.accountsPayable||[]).some(x=>String(x.id)===String(idv)&&(x.abonos||[]).some(a=>String(a.id)===String(abonoId))));
+      if(!synced){renderPayables();return notify('El pago total no se confirmó en la nube. No quedó registrado.')}
+      renderPayables();notify('Pago total registrado y confirmado en la nube.');
+    }finally{mutationInFlight=false}
   }
 
-  function changeStatus(idv,newState){
+  async function changeStatus(idv,newState){
+    if(mutationInFlight)return notify('Hay otra operación de cuentas por pagar en curso. Espera la confirmación.');
     const r=find(idv);if(!r)return;
-    normalizeRecord(r);
+    const before=structuredClone(stateDb());normalizeRecord(r);
     const saldo=pending(r);
     if(newState==='Pagado'){
-      if(saldo<=0){r.estado='Pagado';persist();renderPayables();return}
-      if(confirm('Para marcar esta factura como Pagado se debe registrar el saldo completo de '+money(saldo)+'. ¿Deseas hacerlo ahora?'))payAll(idv);
+      if(saldo<=0){
+        mutationInFlight=true;
+        try{r.estado='Pagado';const synced=await persist(before,state=>(state.accountsPayable||[]).some(x=>String(x.id)===String(idv)&&x.estado==='Pagado'));if(!synced)notify('El estado no se confirmó en la nube.');renderPayables()}finally{mutationInFlight=false}
+        return;
+      }
+      if(confirm('Para marcar esta factura como Pagado se debe registrar el saldo completo de '+money(saldo)+'. ¿Deseas hacerlo ahora?'))await payAll(idv);
       else renderPayables();
       return;
     }
     if(newState==='Pendiente'&&paid(r)>0){notify('Una factura con abonos no puede volver a Pendiente.');renderPayables();return}
     if(newState==='Abono parcial'&&paid(r)<=0){notify('Primero registra un abono para usar Abono parcial.');renderPayables();return}
     if(newState==='Vencido'&&!isPastDue(r)){notify('Vencido se determina cuando la fecha de vencimiento ya pasó y aún existe saldo.');renderPayables();return}
-    r.estado=newState;
-    persist();
-    renderPayables();
+    mutationInFlight=true;
+    try{
+      r.estado=newState;
+      const synced=await persist(before,state=>(state.accountsPayable||[]).some(x=>String(x.id)===String(idv)&&x.estado===newState));
+      if(!synced)notify('El cambio de estado no se confirmó en la nube.');
+      renderPayables();
+    }finally{mutationInFlight=false}
   }
 
   function openEditPayableModal(idv){
@@ -396,63 +405,36 @@
     document.getElementById('vap_edit_cancel')?.addEventListener('click',closeModalSafe);
   }
 
-  function saveEditedPayable(idv){
+  async function saveEditedPayable(idv){
+    if(mutationInFlight)return notify('Hay otra operación de cuentas por pagar en curso. Espera la confirmación.');
     const r=find(idv);if(!r)return;
-    normalizeRecord(r);
-    const oldSupplierId=r.supplierId;
-    const oldPending=pending(r);
+    const before=structuredClone(stateDb());normalizeRecord(r);
+    const oldSupplierId=r.supplierId,oldPending=pending(r);
     const supplierId=document.getElementById('vap_edit_supplier')?.value||'';
     const invoice=normalizeReference(document.getElementById('vap_edit_invoice')?.value||'');
     const fecha=document.getElementById('vap_edit_date')?.value||'';
     const due=document.getElementById('vap_edit_due')?.value||'';
-    const total=Math.max(0,Number(document.getElementById('vap_edit_total')?.value||0));
-    const abonado=paid(r);
-
+    const total=Math.max(0,Number(document.getElementById('vap_edit_total')?.value||0)),abonado=paid(r);
     if(!supplierId)return notify('Selecciona un proveedor.');
     if(!invoice)return notify('Escribe el número de factura o referencia.');
     if(!fecha)return notify('Indica la fecha de la factura.');
     if(!due)return notify('Indica la fecha de vencimiento.');
     if(total<=0)return notify('El total debe ser mayor que cero.');
     if(total<abonado)return notify('El total no puede ser menor que lo ya abonado: '+money(abonado)+'.');
-
-    const newPending=Math.max(0,total-abonado);
-    const oldSupplier=suppliers().find(s=>String(s?.id)===String(oldSupplierId));
-    const newSupplier=suppliers().find(s=>String(s?.id)===String(supplierId));
-
+    const newPending=Math.max(0,total-abonado),oldSupplier=suppliers().find(s=>String(s?.id)===String(oldSupplierId)),newSupplier=suppliers().find(s=>String(s?.id)===String(supplierId));
     if(r.supplierBalanceTracked!==false){
       if(String(oldSupplierId)!==String(supplierId)){
         if(oldSupplier)oldSupplier.balance=Math.max(0,Number(oldSupplier.balance||0)-oldPending);
         if(newSupplier)newSupplier.balance=Number(newSupplier.balance||0)+newPending;
-      }else if(oldSupplier){
-        oldSupplier.balance=Math.max(0,Number(oldSupplier.balance||0)-oldPending+newPending);
-      }
+      }else if(oldSupplier){oldSupplier.balance=Math.max(0,Number(oldSupplier.balance||0)-oldPending+newPending);}
     }
-
-    r.supplierId=supplierId;
-    r.invoice=invoice;
-    r.fecha=fecha;
-    r.vencimiento=due;
-    r.total=total;
-    r.estado=calcState(r);
-
-    // Guardado inmediato: primero persiste el estado local y luego sincroniza la nube.
+    r.supplierId=supplierId;r.invoice=invoice;r.fecha=fecha;r.vencimiento=due;r.total=total;r.estado=calcState(r);
+    mutationInFlight=true;
     try{
-      if(typeof window.localSave==='function')window.localSave();
-      else if(typeof window.save==='function')window.save();
-      else throw new Error('No existe una función de guardado disponible.');
-    }catch(e){
-      console.error('[VENTARA] error guardando edición de cuenta por pagar',e);
-      notify('No se pudo guardar la cuenta por pagar.');
-      return;
-    }
-    closeModalSafe();
-    renderPayables();
-    try{
-      if(typeof window.cloudSave==='function'){
-        Promise.resolve(window.cloudSave()).catch(e=>console.error('[VENTARA] sincronización cloud de cuenta por pagar',e));
-      }
-    }catch(e){console.error('[VENTARA] sincronización cloud de cuenta por pagar',e)}
-    notify('Cuenta por pagar actualizada correctamente.');
+      const synced=await persist(before,state=>(state.accountsPayable||[]).some(x=>String(x.id)===String(idv)&&x.invoice===invoice&&String(x.supplierId)===String(supplierId)&&Math.abs((Number(x.total)||0)-total)<0.005));
+      if(!synced){renderPayables();return notify('La edición no se confirmó en la nube. No quedó aplicada.')}
+      closeModalSafe();renderPayables();notify('Cuenta por pagar actualizada y confirmada en la nube.');
+    }finally{mutationInFlight=false}
   }
 
   function viewPayable(idv){
@@ -488,26 +470,23 @@
     return Number(cleaned)||0;
   }
 
-  function deletePayable(idv){
-    const d=ensureArray();
-    if(!d)return;
+  async function deletePayable(idv){
+    if(mutationInFlight)return notify('Hay otra operación de cuentas por pagar en curso. Espera la confirmación.');
+    const d=ensureArray();if(!d)return;
     const idx=d.accountsPayable.findIndex(r=>String(r?.id)===String(idv));
     if(idx<0)return notify('No se encontró la cuenta por pagar.');
-    const r=d.accountsPayable[idx];
-    const hasPayments=(Array.isArray(r.abonos)&&r.abonos.length>0)||paid(r)>0;
+    const r=d.accountsPayable[idx],hasPayments=(Array.isArray(r.abonos)&&r.abonos.length>0)||paid(r)>0;
     if(hasPayments){notify('No se puede eliminar esta cuenta porque tiene abonos o pagos registrados. Conserva el historial y usa la opción Ver para revisarlo.');return;}
     if(r.sourcePurchaseId){notify('No se puede eliminar esta cuenta porque está vinculada a una compra. Primero debe conciliarse la compra y su obligación.');return;}
     if(!confirm('¿Está seguro de eliminar la cuenta por pagar: '+(r.invoice||'este registro')+'?'))return;
-    const supplier=suppliers().find(s=>String(s?.id)===String(r.supplierId));
-    if(supplier && r.supplierBalanceTracked!==false){
-      supplier.balance=Math.max(0,Number(supplier.balance||0)-pending(r));
-    }
-    d.accountsPayable.splice(idx,1);
-    if(!persist())return;
-    const row=document.querySelector('[data-vap-delete="'+CSS.escape(String(idv))+'"]')?.closest('tr');
-    if(row)row.remove();
-    renderPayables();
-    notify('Registro eliminado correctamente.');
+    const before=structuredClone(stateDb()),supplier=suppliers().find(s=>String(s?.id)===String(r.supplierId));mutationInFlight=true;
+    try{
+      if(supplier&&r.supplierBalanceTracked!==false)supplier.balance=Math.max(0,Number(supplier.balance||0)-pending(r));
+      d.accountsPayable.splice(idx,1);
+      const synced=await persist(before,state=>!(state.accountsPayable||[]).some(x=>String(x.id)===String(idv)));
+      if(!synced){renderPayables();return notify('La eliminación no se confirmó en la nube. El registro se conservó.')}
+      renderPayables();notify('Registro eliminado y confirmado en la nube.');
+    }finally{mutationInFlight=false}
   }
 
   if(!window.__ventaraPayablesGlobalClick){
