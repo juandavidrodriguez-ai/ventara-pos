@@ -24,6 +24,35 @@ jobs:
       - name: Checkout main
         uses: actions/checkout@v4
 
+      - name: Validate inline JavaScript
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          html = Path('index.html').read_text(encoding='utf-8')
+          out = Path('/tmp/ventara-inline-check')
+          out.mkdir(exist_ok=True)
+          count = 0
+          for match in re.finditer(r'<script\\b([^>]*)>(.*?)</script\\s*>', html, re.I | re.S):
+              attrs, body = match.group(1), match.group(2)
+              if re.search(r'\\bsrc\\s*=', attrs, re.I):
+                  continue
+              kind = re.search(r'\\btype\\s*=\\s*["\\']([^"\\']+)["\\']', attrs, re.I)
+              if kind and kind.group(1).lower() not in ('text/javascript', 'application/javascript', 'module'):
+                  continue
+              if not body.strip():
+                  continue
+              count += 1
+              (out / f'script-{count}.js').write_text(body, encoding='utf-8')
+          if not count:
+              raise SystemExit('No se encontraron scripts JavaScript inline para validar')
+          print(f'{count} scripts inline preparados para validación')
+          PY
+          for file in /tmp/ventara-inline-check/*.js; do
+            node --check "$file"
+          done
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
         with:
