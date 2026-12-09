@@ -48,6 +48,9 @@
     purchases.forEach(p=>{
       if(String(p?.method||'').trim().toLowerCase()!=='crédito')return;
       if(String(p?.status||'').trim().toLowerCase()==='anulada')return;
+      // No migrar importes históricos fraccionarios: pueden ser valores monetarios mal parseados (p. ej. 319.432 vs 319432).
+      const purchaseTotal=Number(p?.total||0);
+      if(!Number.isFinite(purchaseTotal)||!Number.isInteger(purchaseTotal))return;
       const already=d.accountsPayable.some(r=>String(r?.sourcePurchaseId||'')===String(p?.id||''));
       if(already)return;
       const duplicate=d.accountsPayable.some(r=>
