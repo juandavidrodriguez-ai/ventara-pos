@@ -8,7 +8,7 @@
   const ROOT_ID='suppliers';
   const TAB_KEY='__ventaraPayablesView';
   const WRAP_KEY='__ventaraPayablesRenderWrapped';
-  const STATES=['Pendiente','Abono parcial','Vencido','Pagado'];
+  const STATES=['Pendiente','Abono parcial','Vencido','Pagado','Cancelado'];
   let mutationInFlight=false;
 
   const getDb=()=>{try{if(typeof db!=='undefined'&&db && typeof db==='object')return db;return window.db||null}catch(_){try{return window.db||null}catch(__){return null}}};
@@ -21,13 +21,15 @@
   const today=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10)};
   const id=(p='cp')=>{try{return typeof window.uid==='function'?window.uid(p):p+'-'+Date.now()+'-'+Math.random().toString(36).slice(2,8)}catch(_){return p+'-'+Date.now()}};
   const stateDb=()=>getDb();
+  const isCancelledPurchase=(r)=>{if(r?.cancelledPurchase||r?.estado==='Cancelado')return true;const p=(stateDb()?.purchases||[]).find(x=>String(x?.id)===String(r?.sourcePurchaseId||''));return String(p?.status||'').trim().toLowerCase()==='anulada'};
   const suppliers=()=>Array.isArray(stateDb()?.suppliers)?stateDb().suppliers:[];
   const supplierName=(sid)=>{const s=suppliers().find(x=>String(x?.id)===String(sid));return s?.name||s?.nombre||s?.razonSocial||'Proveedor sin nombre'};
-  const pending=(r)=>Math.max(0,Number(r?.total||0)-Number(r?.abonado||0));
+  const pending=(r)=>isCancelledPurchase(r)?0:Math.max(0,Number(r?.total||0)-Number(r?.abonado||0));
   const paid=(r)=>Math.max(0,Number(r?.abonado||0));
   const isPastDue=(r)=>!!r?.vencimiento && pending(r)>0 && String(r.vencimiento)<today();
 
   function calcState(r){
+    if(isCancelledPurchase(r))return 'Cancelado';
     const total=Math.max(0,Number(r?.total||0)), ab=paid(r);
     if(total>0 && ab>=total)return 'Pagado';
     if(isPastDue(r))return 'Vencido';
@@ -82,15 +84,28 @@
 
   async function seedMissingPurchasePayables(){
     const d=ensureArray();if(!d||mutationInFlight)return false;
-    const before=structuredClone(d),existing=new Set(d.accountsPayable.map(r=>String(r?.id||'')));
-    if(!seedFromCreditPurchases())return false;
+    const before=structuredClone(d),existing=new Set(d.accountsPayable.map(r=>String(r?.id||''))),cancelledIds=[];
+    d.accountsPayable.forEach(r=>{
+      const purchase=(d.purchases||[]).find(p=>String(p?.id)===String(r?.sourcePurchaseId||''));
+      if(purchase&&String(purchase.status||'').trim().toLowerCase()==='anulada'&&!r.cancelledPurchase){
+        r.cancelledPurchase=true;r.estado='Cancelado';r.cancelledAt=r.cancelledAt||purchase.cancelledAt||new Date().toISOString();
+        r.cancelledPaymentBalance=paid(r);
+        r.cancellationNote='Compra de origen anulada. El abono histórico se conserva; confirmar devolución o saldo a favor con el proveedor.';
+        cancelledIds.push(String(r.id));
+      }
+    });
+    seedFromCreditPurchases();
     const added=d.accountsPayable.filter(r=>!existing.has(String(r?.id||''))).map(r=>String(r.id));
-    if(!added.length)return false;
+    if(!added.length&&!cancelledIds.length)return false;
     mutationInFlight=true;
     try{
-      const synced=await persist(before,state=>added.every(idv=>(state.accountsPayable||[]).some(r=>String(r.id)===idv)));
-      if(!synced){notify('Se detectaron compras a crédito sin cuenta por pagar. La migración no se confirmó; no se dará por aplicada.');return false;}
-      notify('Se conciliaron '+added.length+' cuentas por pagar que faltaban en compras a crédito.');
+      const synced=await persist(before,state=>
+        added.every(idv=>(state.accountsPayable||[]).some(r=>String(r.id)===idv))&&
+        cancelledIds.every(idv=>(state.accountsPayable||[]).some(r=>String(r.id)===idv&&r.cancelledPurchase===true&&r.estado==='Cancelado'))
+      );
+      if(!synced){notify('La conciliación de compras y cuentas por pagar no se confirmó. No se dará por aplicada.');return false;}
+      if(added.length)notify('Se conciliaron '+added.length+' cuentas por pagar que faltaban en compras a crédito.');
+      if(cancelledIds.length)notify('Se marcaron '+cancelledIds.length+' obligación(es) de compras anuladas como Cancelado. Los abonos se conservaron para conciliación.');
       return true;
     }finally{mutationInFlight=false}
   }
@@ -120,7 +135,8 @@
     r.total=Math.max(0,Number(r.total||0));
     r.abonado=Math.min(r.total,Math.max(0,Number(r.abonado||0)));
     r.abonos=Array.isArray(r.abonos)?r.abonos:[];
-    r.estado=calcState(r);
+    if(isCancelledPurchase(r)){r.estado='Cancelado';r.cancelledPurchase=true;r.cancelledPaymentBalance=paid(r);}
+    else r.estado=calcState(r);
     return r;
   }
 
@@ -172,7 +188,7 @@
   }
 
   function totals(records){
-    return records.reduce((a,r)=>{const p=pending(r);a.total+=Number(r.total||0);a.paid+=paid(r);a.pending+=p;if(isPastDue(r))a.overdue+=p;return a},{total:0,paid:0,pending:0,overdue:0});
+    return records.reduce((a,r)=>{if(isCancelledPurchase(r))return a;const p=pending(r);a.total+=Number(r.total||0);a.paid+=paid(r);a.pending+=p;if(isPastDue(r))a.overdue+=p;return a},{total:0,paid:0,pending:0,overdue:0});
   }
 
   function renderPayables(){
@@ -198,7 +214,7 @@
         '<td>'+money(r.total)+'</td>'+
         '<td><button type="button" class="btn sm" data-vap-abono="'+esc(r.id)+'" title="Registrar abono">'+money(r.abonado)+'</button></td>'+
         '<td><b>'+money(pending(r))+'</b></td>'+
-        '<td><select class="vap-status-select" data-vap-status="'+esc(r.id)+'" aria-label="Estado">'+STATES.map(s=>'<option value="'+esc(s)+'" '+(s===state?'selected':'')+'>'+esc(s)+'</option>').join('')+'</select></td>'+
+        '<td><select class="vap-status-select" data-vap-status="'+esc(r.id)+'" aria-label="Estado" '+(state==='Cancelado'?'disabled':'')+'>'+STATES.map(s=>'<option value="'+esc(s)+'" '+(s===state?'selected':'')+'>'+esc(s)+'</option>').join('')+'</select></td>'+
         '<td><div class="actions" style="display: flex; gap: 5px; align-items: center;">'+
           (pending(r)>0?'<button type="button" class="btn sm success" data-vap-payall="'+esc(r.id)+'">Pagar todo</button>':'')+
           '<button type="button" class="btn sm" data-vap-view="'+esc(r.id)+'">Ver</button>'+
@@ -320,6 +336,7 @@
   function openPaymentModal(idv){
     const r=find(idv);if(!r)return;
     normalizeRecord(r);
+    if(isCancelledPurchase(r))return notify('La compra de origen está anulada. No se pueden registrar más abonos en esta obligación.');
     const saldo=pending(r);
     if(saldo<=0)return notify('Esta factura ya está pagada.');
     const html='<h2>Registrar abono</h2>'+
@@ -378,6 +395,7 @@
   async function changeStatus(idv,newState){
     if(mutationInFlight)return notify('Hay otra operación de cuentas por pagar en curso. Espera la confirmación.');
     const r=find(idv);if(!r)return;
+    if(isCancelledPurchase(r))return notify('La compra de origen está anulada. El estado Cancelado no se puede cambiar.');
     const before=structuredClone(stateDb());normalizeRecord(r);
     const saldo=pending(r);
     if(newState==='Pagado'){
@@ -405,6 +423,7 @@
   function openEditPayableModal(idv){
     const r=find(idv);if(!r)return;
     normalizeRecord(r);
+    if(isCancelledPurchase(r))return notify('La compra de origen está anulada. Esta obligación se conserva solo como historial.');
     const opts=suppliers().map(s=>'<option value="'+esc(s.id)+'" '+(String(s.id)===String(r.supplierId)?'selected':'')+'>'+esc(s.name||s.nombre||s.razonSocial||s.id)+'</option>').join('');
     const html='<h2>Editar cuenta por pagar</h2>'+
       '<p class="muted">Modifica los datos de la obligación. Los abonos registrados se conservan.</p>'+
@@ -426,6 +445,7 @@
   async function saveEditedPayable(idv){
     if(mutationInFlight)return notify('Hay otra operación de cuentas por pagar en curso. Espera la confirmación.');
     const r=find(idv);if(!r)return;
+    if(isCancelledPurchase(r))return notify('La compra de origen está anulada. No se puede editar esta obligación.');
     const before=structuredClone(stateDb());normalizeRecord(r);
     const oldSupplierId=r.supplierId,oldPending=pending(r);
     const supplierId=document.getElementById('vap_edit_supplier')?.value||'';
@@ -471,6 +491,7 @@
       '<div class="field"><label>Abonado</label><input value="'+esc(money(r.abonado))+'" disabled></div>'+
       '<div class="field"><label>Pendiente</label><input value="'+esc(money(pending(r)))+'" disabled></div>'+
       '<div class="field"><label>Estado</label><input value="'+esc(r.estado)+'" disabled></div>'+
+      (isCancelledPurchase(r)&&paid(r)>0?'<div class="field full"><label>Abono conservado</label><div class="muted">'+money(paid(r))+' permanece en el historial. Confirma si fue devuelto por el proveedor o quedó como saldo a favor.</div></div>':'')+
       '</div>'+
       '<h3 style="margin-top:20px">Historial de abonos</h3>'+
       '<div class="tablewrap"><table class="table"><thead><tr><th>Fecha</th><th>Método</th><th>Importe</th></tr></thead><tbody>'+abonos+'</tbody></table></div>'+
