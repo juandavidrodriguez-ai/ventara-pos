@@ -104,24 +104,26 @@
     b.dataset.ventaraPhase1Save='1';
     b.addEventListener('click',()=>{try{
       const id=productIdFromModal(),code=document.getElementById('f_code')?.value||'',name=document.getElementById('f_name')?.value||'',supplierId=document.getElementById('productSupplier')?.value||'',supplierName=document.getElementById('productSupplier')?.selectedOptions?.[0]?.textContent||'',min=Number(document.getElementById('f_min')?.value||0),max=Number(document.getElementById('productMaxStock')?.value||0);
-      setTimeout(()=>persistAfterNativeSave({id,code,name,supplierId,supplierName,min,max}),350);
+      setTimeout(()=>persistAfterNativeSave({id,code,name,supplierId,supplierName,min,max},0),350);
     }catch(e){console.warn('[VENTARA] save hook',e)}},{capture:true});
   }catch(e){console.warn('[VENTARA] attach save',e)}}
 
-  function persistAfterNativeSave(x){try{
+  let phase1SaveInFlight=false;
+  async function persistAfterNativeSave(x,attempt=0){try{
+    if(phase1SaveInFlight)return;
+    const nativeSaveBusy=(()=>{try{return typeof catalogMutationInFlight!=='undefined'&&catalogMutationInFlight}catch(e){return false}})();
+    if(productModal()||nativeSaveBusy){if(attempt<20)return setTimeout(()=>persistAfterNativeSave(x,attempt+1),200);console.warn('[VENTARA] Se omitió la actualización extendida: el guardado principal no terminó o el formulario sigue abierto.');return}
     const d=getDb();if(!d||!Array.isArray(d.products))return;
     let p=x.id?d.products.find(v=>String(v?.id)===String(x.id)):null;
     if(!p&&x.code)p=d.products.find(v=>String(v?.code||'')===String(x.code));
     if(!p&&x.name)p=d.products.find(v=>String(v?.name||'').trim()===String(x.name).trim());
     if(!p)return;
-    p.supplierId=x.supplierId||'';
-    p.supplierName=x.supplierName||'';
-    p.stockMin=Number.isFinite(x.min)&&x.min>0?x.min:0;
-    p.stockMax=Number.isFinite(x.max)&&x.max>0?x.max:0;
-    p.min=p.stockMin;
-    if(typeof W.save==='function')W.save();
-    if(typeof W.cloudSave==='function')Promise.resolve(W.cloudSave()).catch(e=>console.warn('[VENTARA] cloud save',e));
-  }catch(e){console.warn('[VENTARA] persistence',e)}}
+    const before=structuredClone(d),productId=String(p.id),supplierId=x.supplierId||'',supplierName=x.supplierName||'',stockMin=Number.isFinite(x.min)&&x.min>0?x.min:0,stockMax=Number.isFinite(x.max)&&x.max>0?x.max:0;
+    if(String(p.supplierId||'')===supplierId&&String(p.supplierName||'')===supplierName&&Number(p.stockMin||0)===stockMin&&Number(p.stockMax||0)===stockMax&&Number(p.min||0)===stockMin)return;
+    phase1SaveInFlight=true;p.supplierId=supplierId;p.supplierName=supplierName;p.stockMin=stockMin;p.stockMax=stockMax;p.min=stockMin;
+    const synced=typeof W.persistCriticalChange==='function'&&await W.persistCriticalChange(before,state=>(state.products||[]).some(v=>String(v.id)===productId&&String(v.supplierId||'')===supplierId&&String(v.supplierName||'')===supplierName&&Number(v.stockMin||0)===stockMin&&Number(v.stockMax||0)===stockMax&&Number(v.min||0)===stockMin));
+    if(!synced)W.toast?.('El artículo se guardó, pero no se confirmó la información adicional de proveedor y stock máximo. Revisa el artículo antes de continuar.');
+  }catch(e){console.warn('[VENTARA] persistence',e)}finally{phase1SaveInFlight=false}}
 
   function injectButton(){try{
     const root=document.getElementById('products');if(!root)return false;
