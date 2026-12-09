@@ -38,7 +38,7 @@ jobs:
               attrs, body = match.group(1), match.group(2)
               if re.search(r'\\bsrc\\s*=', attrs, re.I):
                   continue
-              kind = re.search(r'\\btype\\s*=\\s*["\\']([^"\\']+)["\\']', attrs, re.I)
+              kind = re.search(r"""\\btype\\s*=\\s*["']([^"']+)["']""", attrs, re.I)
               if kind and kind.group(1).lower() not in ('text/javascript', 'application/javascript', 'module'):
                   continue
               if not body.strip():
