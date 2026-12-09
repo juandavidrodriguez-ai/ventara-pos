@@ -39,7 +39,7 @@ const identifierFields=o=>[
   o?.nit,o?.uniqueCode,o?.codigoUnico,o?.barcode,o?.codigoBarras,o?.sku
 ].map(normalizeIdentifier).filter(Boolean);
 
-const save=async()=>{const d=getDb();if(!d)return false;try{localStorage.setItem('ventara_pos_v1',JSON.stringify(d))}catch(e){console.warn('[VENTARA] orders local save',e)}try{if(typeof window.cloudSave==='function')await window.cloudSave()}catch(e){console.warn('[VENTARA] orders cloud save',e)}return true};
+let mutationInFlight=false;
 const toast=m=>{try{if(typeof window.toast==='function')window.toast(m);else console.log('[VENTARA]',m)}catch{}};
 let draft=[],editingId=null,filters={text:'',status:'Todos',alert:'Todos',dateMode:'all',date:''};
 const normalize=s=>S.includes(String(s))?String(s):'Pendiente';
@@ -81,9 +81,59 @@ function openModal(order=null){if(!canManageOrders())return denyOrders();const d
 function add(){const p=products().find(x=>String(x.id)===q('#oProduct').value),qty=Math.max(1,Math.floor(Number(q('#oQty').value)||1));if(!p)return toast('Selecciona un producto.');const x=draft.find(i=>String(i.productId)===String(p.id));if(x)x.qty+=qty;else draft.push({productId:p.id,name:pn(p),qty,price:pp(p)});draft.forEach(x=>x.subtotal=x.qty*x.price);items()}
 function items(){const b=q('#oItems');if(!b)return;b.innerHTML=draft.length?draft.map((x,i)=>`<tr><td>${esc(x.name)}</td><td><input class="order-qty" data-i="${i}" type="number" min="1" step="1" value="${x.qty}" style="width:90px"></td><td>${money(x.price)}</td><td><b>${money(x.qty*x.price)}</b></td><td><button type="button" class="btn sm danger" data-del="${i}">Eliminar</button></td></tr>`).join(''):'<tr><td colspan="5" class="empty">Agrega productos al pedido.</td></tr>';b.querySelectorAll('[data-del]').forEach(x=>x.onclick=()=>{draft.splice(Number(x.dataset.del),1);items()});b.querySelectorAll('.order-qty').forEach(x=>x.onchange=()=>{draft[Number(x.dataset.i)].qty=Math.max(1,Math.floor(Number(x.value)||1));items()});q('#oTotal').textContent=money(draft.reduce((a,x)=>a+x.qty*x.price,0))}
 function closeOrderModal(e){if(!e)return;try{e.remove()}catch(err){console.warn('[VENTARA] order modal close',err)}}
-async function deleteOrder(id){if(!canManageOrders())return denyOrders();const d=getDb();if(!d||!Array.isArray(d.orders))return;const i=d.orders.findIndex(x=>String(x.id)===String(id));if(i<0)return toast('No se encontró el pedido.');d.orders.splice(i,1);try{localStorage.setItem('ventara_pos_v1',JSON.stringify(d))}catch(err){console.warn('[VENTARA] order local delete',err)}render();Promise.resolve(typeof window.cloudSave==='function'?window.cloudSave():null).catch(err=>console.warn('[VENTARA] orders cloud delete',err));toast('Pedido eliminado.')} 
-async function submit(e){if(!canManageOrders()){e.preventDefault();return denyOrders()}e.preventDefault();if(!draft.length)return toast('Agrega al menos un producto al pedido.');const d=getDb();if(!d)return toast('Los datos todavía no están disponibles.');const c=customers().find(x=>String(x.id)===q('#oCustomer').value),now=new Date().toISOString(),payload={customer:c?cn(c):'Consumidor Final',customerId:c?.id||null,address:q('#oAddress').value.trim(),phone:q('#oPhone').value.trim(),deliveryDate:q('#oDate').value,deliveryTime:q('#oTime').value,items:draft.map(x=>({...x,subtotal:x.qty*x.price})),total:draft.reduce((a,x)=>a+x.qty*x.price,0),status:normalize(q('#oStatus').value)};if(editingId){const o=d.orders.find(x=>String(x.id)===String(editingId));if(!o)return toast('No se encontró el pedido.');Object.assign(o,payload,{updatedAt:now});history(o,'Pedido actualizado');try{localStorage.setItem('ventara_pos_v1',JSON.stringify(d))}catch(err){console.warn('[VENTARA] order local save',err)}editingId=null;closeOrderModal(document.getElementById('ventaraOrderModal'));render();setTimeout(()=>Promise.resolve(typeof window.cloudSave==='function'?window.cloudSave():null).catch(err=>console.warn('[VENTARA] orders cloud save',err)),0);toast('Pedido actualizado correctamente.');return}const o={id:'PED-'+Date.now().toString().slice(-5),...payload,createdAt:now,history:[{action:'Creado',at:now}]};d.orders.unshift(o);try{localStorage.setItem('ventara_pos_v1',JSON.stringify(d))}catch(err){console.warn('[VENTARA] order local save',err)}editingId=null;closeOrderModal(document.getElementById('ventaraOrderModal'));render();setTimeout(()=>Promise.resolve(typeof window.cloudSave==='function'?window.cloudSave():null).catch(err=>console.warn('[VENTARA] orders cloud save',err)),0);toast('Pedido creado correctamente.')}
-async function setStatus(id,status){if(!canManageOrders())return denyOrders();const d=getDb(),o=d?.orders?.find(x=>String(x.id)===String(id));if(!o||!S.includes(status))return;o.status=status;o.updatedAt=new Date().toISOString();if(status==='Entregado')o.deliveredAt=o.updatedAt;if(status==='Cancelado')o.cancelledAt=o.updatedAt;history(o,'Estado: '+status);await save();render();toast('Pedido '+o.id+': '+status+'.')}
+async function deleteOrder(id){
+ if(!canManageOrders())return denyOrders();
+ if(mutationInFlight)return toast('Hay otra operación de pedidos en curso. Espera la confirmación.');
+ const d=getDb();if(!d||!Array.isArray(d.orders))return;
+ const i=d.orders.findIndex(x=>String(x.id)===String(id));if(i<0)return toast('No se encontró el pedido.');
+ const before=structuredClone(d),targetId=String(id);mutationInFlight=true;
+ try{
+  d.orders.splice(i,1);
+  const synced=await window.persistCriticalChange(before,state=>!(state.orders||[]).some(x=>String(x.id)===targetId));
+  if(!synced){render();return toast('La eliminación no se confirmó en la nube. El pedido se conservó.')}
+  render();toast('Pedido eliminado y confirmado en la nube.');
+ }catch(err){console.error('[VENTARA] order delete',err);toast('No se pudo confirmar la eliminación.')}
+ finally{mutationInFlight=false}
+} 
+async function submit(e){
+ if(!canManageOrders()){e.preventDefault();return denyOrders()}
+ e.preventDefault();
+ if(mutationInFlight)return toast('Hay otra operación de pedidos en curso. Espera la confirmación.');
+ if(!draft.length)return toast('Agrega al menos un producto al pedido.');
+ const d=getDb();if(!d)return toast('Los datos todavía no están disponibles.');
+ const c=customers().find(x=>String(x.id)===q('#oCustomer').value),now=new Date().toISOString();
+ const payload={customer:c?cn(c):'Consumidor Final',customerId:c?.id||null,address:q('#oAddress').value.trim(),phone:q('#oPhone').value.trim(),deliveryDate:q('#oDate').value,deliveryTime:q('#oTime').value,items:draft.map(x=>({...x,subtotal:x.qty*x.price})),total:draft.reduce((a,x)=>a+x.qty*x.price,0),status:normalize(q('#oStatus').value)};
+ const before=structuredClone(d),editing=!!editingId,targetId=editing?String(editingId):(typeof uid==='function'?uid('ped'):'PED-'+Date.now()+'-'+Math.random().toString(36).slice(2,8));
+ mutationInFlight=true;
+ try{
+  let expectedUpdatedAt=now;
+  if(editing){
+   const o=d.orders.find(x=>String(x.id)===targetId);
+   if(!o){mutationInFlight=false;return toast('No se encontró el pedido.')}
+   Object.assign(o,payload,{updatedAt:now});history(o,'Pedido actualizado');
+  }else{
+   const o={id:targetId,...payload,createdAt:now,updatedAt:now,history:[{action:'Creado',at:now}]};
+   d.orders.unshift(o);
+  }
+  const synced=await window.persistCriticalChange(before,state=>(state.orders||[]).some(x=>String(x.id)===targetId&&Math.abs((Number(x.total)||0)-payload.total)<0.005&&String(x.updatedAt||x.createdAt||'')===expectedUpdatedAt));
+  if(!synced){render();toast('El pedido no se confirmó en la nube. No se dará por creado ni actualizado.');return}
+  editingId=null;closeOrderModal(document.getElementById('ventaraOrderModal'));render();
+  toast(editing?'Pedido actualizado y confirmado en la nube.':'Pedido creado y confirmado en la nube.');
+ }catch(err){console.error('[VENTARA] order save',err);toast('No se pudo confirmar el pedido. No se dará por guardado.')}
+ finally{mutationInFlight=false}
+}async function setStatus(id,status){
+ if(!canManageOrders())return denyOrders();
+ if(mutationInFlight)return toast('Hay otra operación de pedidos en curso. Espera la confirmación.');
+ const d=getDb(),o=d?.orders?.find(x=>String(x.id)===String(id));if(!o||!S.includes(status))return;
+ const before=structuredClone(d),targetId=String(id),now=new Date().toISOString();mutationInFlight=true;
+ try{
+  o.status=status;o.updatedAt=now;if(status==='Entregado')o.deliveredAt=now;if(status==='Cancelado')o.cancelledAt=now;history(o,'Estado: '+status);
+  const synced=await window.persistCriticalChange(before,state=>(state.orders||[]).some(x=>String(x.id)===targetId&&x.status===status&&String(x.updatedAt||'')===now));
+  if(!synced){render();return toast('El cambio de estado no se confirmó en la nube. Se conservó el estado anterior.')}
+  render();toast('Pedido '+o.id+': '+status+' · confirmado en la nube.');
+ }catch(err){console.error('[VENTARA] order status',err);toast('No se pudo confirmar el cambio de estado.')}
+ finally{mutationInFlight=false}
+}
 function details(o){if(!canManageOrders())return denyOrders();const items=(o.items||[]).map(x=>`<tr><td>${esc(x.name)}</td><td>${x.qty}</td><td>${money(x.price)}</td><td>${money(x.qty*x.price)}</td></tr>`).join('');frame('ventaraOrderDetails','Detalle del pedido',`<div class="form"><div class="field"><label>ID PEDIDO</label><input value="${esc(o.id)}" disabled></div><div class="field"><label>CLIENTE</label><input value="${esc(o.customer||'Consumidor Final')}" disabled></div><div class="field"><label>TELÉFONO</label><input value="${esc(o.phone||'—')}" disabled></div><div class="field full"><label>DIRECCIÓN</label><input value="${esc(o.address||'—')}" disabled></div><div class="field"><label>FECHA</label><input value="${esc(date(o.deliveryDate))}" disabled></div><div class="field"><label>HORA</label><input value="${esc(o.deliveryTime||'—')}" disabled></div><div class="field"><label>ESTADO</label><select id="detailStatus">${statusOptions(o.status)}</select></div></div><div class="tablewrap"><table class="table"><thead><tr><th>Producto</th><th>Cantidad</th><th>Precio Unit.</th><th>Subtotal</th></tr></thead><tbody>${items||'<tr><td colspan="4">Sin ítems</td></tr>'}</tbody></table></div><div class="totalline grand"><span>Total</span><b>${money(total(o))}</b></div><div class="actions" style="margin-top:16px"><button type="button" class="btn" id="detailClose">Cerrar</button><button type="button" class="btn primary" id="detailEdit">Editar</button></div>`);q('#detailStatus').onchange=()=>{setStatus(o.id,q('#detailStatus').value);document.getElementById('ventaraOrderDetails')?.remove()};q('#detailClose').onclick=()=>document.getElementById('ventaraOrderDetails')?.remove();q('#detailEdit').onclick=()=>{document.getElementById('ventaraOrderDetails')?.remove();openModal(o)}}
 function mount(){const r=root();if(!r)return false;if(!r.querySelector('.ventara-orders-card'))return render();return true}
 function watch(){let scheduled=false;const tick=()=>{if(!appActive())return;if(scheduled)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;if(!appActive())return;const r=root();if(r&&!r.querySelector('.ventara-orders-card'))render();else removeDuplicateFilter()})};const host=document.getElementById('mainApp');if(!host)return;new MutationObserver(tick).observe(host,{childList:true,subtree:true});tick()}
