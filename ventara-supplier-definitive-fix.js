@@ -1,6 +1,8 @@
 /* VENTARA POS — proveedores: sincronización pasiva y eliminación aislada. */
 (()=>{
   'use strict';
+let supplierDeleteInFlight=false;
+  const getDb=()=>{try{return typeof db!=='undefined'&&db?db:(window.db||null)}catch(e){return window.db||null}};
 
   function populateSupplierSelectOnce(){try{
     const select=document.getElementById('productSupplier');
@@ -82,20 +84,7 @@
     }catch(e){console.warn('[VENTARA] supplier row injection',e)}});
   }catch(e){console.warn('[VENTARA] supplier button injection',e)}}
 
-  function deleteSupplier(id,rowText=''){try{
-    const suppliers=(window.db&&Array.isArray(window.db.suppliers))?window.db.suppliers:null;
-    if(!suppliers)return;
-    const target=String(id||'');
-    if(!target&&!rowText)return;
-    window.db.suppliers=suppliers.filter(s=>{
-      const sid=String(s?.id||s?.supplierId||'');
-      const name=String(s?.nombre||s?.razonSocial||s?.name||'').trim();
-      return target ? sid!==target : name!==String(rowText||'').trim();
-    });
-    try{if(typeof window.saveDb==='function')window.saveDb();else if(typeof window.save==='function')window.save()}catch(e){console.warn('[VENTARA] supplier save',e)}
-    try{if(typeof window.cloudSave==='function')Promise.resolve(window.cloudSave()).catch(e=>console.warn('[VENTARA] supplier cloud save',e))}catch(e){console.warn('[VENTARA] supplier cloud save',e)}
-    try{if(typeof window.renderSuppliers==='function')window.renderSuppliers()}catch(e){console.warn('[VENTARA] supplier table refresh',e)}
-  }catch(e){console.warn('[VENTARA] delete supplier',e)}}
+  async function deleteSupplier(id,rowText=''){const d=getDb();if(!d||!Array.isArray(d.suppliers))return;if(supplierDeleteInFlight)return window.toast?.('Hay otra operación de proveedores en curso. Espera la confirmación.');const target=String(id||'');if(!target&&!rowText)return;const supplier=d.suppliers.find(s=>target?String(s?.id||s?.supplierId||'')===target:String(s?.nombre||s?.razonSocial||s?.name||'').trim()===String(rowText||'').trim());if(!supplier)return window.toast?.('No se encontró el proveedor.');const sid=String(supplier.id||supplier.supplierId||'');const linkedPurchase=(d.purchases||[]).some(x=>String(x?.supplierId||'')===sid);const linkedPayable=(d.accountsPayable||[]).some(x=>String(x?.supplierId||'')===sid);const linkedProduct=(d.products||[]).some(x=>String(x?.supplierId||'')===sid);if(linkedPurchase||linkedPayable||linkedProduct||Number(supplier.balance||0)>0)return window.toast?.('No se puede eliminar este proveedor porque tiene compras, cuentas por pagar, productos asociados o saldo. Conserva su historial.');const before=structuredClone(d);supplierDeleteInFlight=true;try{d.suppliers=d.suppliers.filter(s=>String(s?.id||s?.supplierId||'')!==sid);const synced=typeof window.persistCriticalChange==='function'&&await window.persistCriticalChange(before,state=>!(state.suppliers||[]).some(s=>String(s?.id||s?.supplierId||'')===sid));if(!synced){window.toast?.('La eliminación no se confirmó en la nube. El proveedor se conservó.');return}if(typeof window.renderSuppliers==='function')window.renderSuppliers();window.toast?.('Proveedor eliminado y confirmado en la nube.')}catch(e){console.error('[VENTARA] delete supplier',e);window.toast?.('No se pudo confirmar la eliminación del proveedor.')}finally{supplierDeleteInFlight=false}}
 
   function bindSupplierTable(){try{
     const root=document.getElementById('suppliers');
