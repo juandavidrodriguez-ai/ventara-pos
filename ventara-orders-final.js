@@ -145,7 +145,7 @@ function installCreditPaymentGuard(){
     try{
       if(typeof window.selectPay==='function')window.selectPay('Crédito');
       const attr=button.getAttribute('onclick')||'';const m=attr.match(/confirmPayment\(([^,]+)/);const total=Number(m&&m[1])||0;
-      if(typeof window.confirmPayment==='function'){const sale=window.confirmPayment(total,ev);if(sale&&typeof window.printTicket==='function')setTimeout(()=>window.printTicket(sale.id),50)}
+      if(typeof window.confirmPayment==='function'){window.confirmPayment(total,ev)}
       else alert('No se encontró la función de registro de venta.');
     }catch(err){console.error('[VENTARA] Cobro crédito:',err);alert('No se pudo registrar la venta a crédito: '+(err&&err.message||String(err)))}
   },true);
