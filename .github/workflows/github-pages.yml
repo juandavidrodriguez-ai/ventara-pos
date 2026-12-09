@@ -52,9 +52,10 @@ jobs:
           for file in /tmp/ventara-inline-check/*.js; do
             node --check "$file"
           done
-          if [ -f ventara-accounts-payable.js ]; then
-            node --check ventara-accounts-payable.js
-          fi
+          for file in ventara-*.js; do
+            [ -f "$file" ] || continue
+            node --check "$file"
+          done
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
