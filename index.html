@@ -269,7 +269,7 @@ async function saveProduct(id){
  if(!window.ventaraCanAccess?.('products'))return toast('No tienes una sesión activa o permiso para modificar productos.');
  if(catalogMutationInFlight)return toast('Hay otra modificación de catálogo en curso. Espera la confirmación.');
  const p=db.products.find(x=>x.id===id),old=Number(p?.stock)||0,before=structuredClone(db),productId=id||uid('p');
- const data={id:productId,name:String(v('f_name')||'').trim(),code:v('f_code'),category:v('productCategory'),image:v('f_image'),unit:v('f_unit'),presentation:v('f_presentation'),content:Number(v('f_content))||1,contentUnit:v('f_contentUnit'),price:Number(v('f_price')),cost:Number(v('f_cost')),stock:Number(v('f_stock')),min:Number(v('f_min')),inventarioIlimitado:!!document.getElementById('f_unlimited')?.checked,iva:Number(window.__ventaraCurrentIva?.()||0),active:true};
+ const data={id:productId,name:String(v('f_name')||'').trim(),code:v('f_code'),category:v('productCategory'),image:v('f_image'),unit:v('f_unit'),presentation:v('f_presentation'),content:Number(v('f_content'))||1,contentUnit:v('f_contentUnit'),price:Number(v('f_price')),cost:Number(v('f_cost')),stock:Number(v('f_stock')),min:Number(v('f_min')),inventarioIlimitado:!!document.getElementById('f_unlimited')?.checked,iva:Number(window.__ventaraCurrentIva?.()||0),active:true};
  if(!data.name)return toast('Escribe el nombre del producto');
  if(![data.price,data.cost,data.stock,data.min].every(Number.isFinite)||data.price<0||data.cost<0||data.stock<0||data.min<0)return toast('Revisa precio, costo y existencias: deben ser valores válidos y no negativos.');
  const normalizedCode=String(data.code||'').trim().toLowerCase(),previousCode=String(p?.code||'').trim().toLowerCase();
