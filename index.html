@@ -201,10 +201,16 @@ async function finishSale(methodOverride,totalOverride){
   if(client.id==='c1'){toast('Selecciona un cliente para vender a crédito');return null}
   if(client.creditEnabled===false){toast('Este cliente no tiene el fiado habilitado');return null}
   if((client.balance||0)+total>(client.credit||0)){toast('La venta supera el límite de crédito disponible');return null}
+ }
+ cart.forEach(i=>{let p=db.products.find(x=>x.id===i.id);if(!p)throw new Error('Producto no encontrado: '+i.id);if(!p.inventarioIlimitado&&i.qty>p.stock)throw new Error('Stock insuficiente para '+p.name)});
+ const numberResult=await supabaseClient.rpc('ventara_next_invoice_number',{p_company_id:currentCompanyId});
+ if(numberResult.error||!numberResult.data){db=before;localSave();console.error('[VENTARA] No se pudo reservar un consecutivo único:',numberResult.error);toast('No se pudo reservar un número de factura único en la nube. No se registró la venta ni se modificó el inventario.');return null}
+ const invoiceNumber=String(numberResult.data);
+ if(method==='Crédito'){
   client.balance=(client.balance||0)+total;client.lastCreditDate=today();client.nextPaymentDate=new Date(Date.now()+((client.creditDays||30)*86400000)).toISOString().slice(0,10)
  }
- cart.forEach(i=>{let p=db.products.find(x=>x.id===i.id);if(!p)throw new Error('Producto no encontrado: '+i.id);if(!p.inventarioIlimitado){if(i.qty>p.stock)throw new Error('Stock insuficiente para '+p.name);p.stock-=i.qty;db.kardex.unshift({id:uid('k'),date:today(),type:'Venta',ref:'',productId:p.id,qty:-i.qty,balance:p.stock,cost:p.cost})}});
- let sale={cashier:currentUser?.name||'Administrador',cashierId:currentUser?.id||'',userId:currentUser?.id||'',cashId:userCashId(),id:uid('v'),number:(()=>{const used=new Set((db.sales||[]).map(s=>String(s.number||'').trim()));let max=(db.sales||[]).reduce((m,s)=>{const n=Number(String(s.number||'').replace(/^V-/i,''));return Number.isSafeInteger(n)&&n>m?n:m},0);let next=max+1;while(used.has('V-'+String(next).padStart(6,'0')))next++;return 'V-'+String(next).padStart(6,'0')})(),date:today(),time:new Date().toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit'}),clientId:client.id,total,discount,method,status:method==='Crédito'?'Crédito':'Pagada',items:cart.map(i=>{let p=db.products.find(x=>x.id===i.id);let isVarios=String(p?.name||'').trim().toLowerCase()==='varios';return {...i,name:isVarios?(i.displayName||'VARIOS'):p.name,inventoryTrackedAtSale:!p.inventarioIlimitado}})};
+ cart.forEach(i=>{let p=db.products.find(x=>x.id===i.id);if(!p.inventarioIlimitado){p.stock-=i.qty;db.kardex.unshift({id:uid('k'),date:today(),type:'Venta',ref:'',productId:p.id,qty:-i.qty,balance:p.stock,cost:p.cost})}});
+ let sale={cashier:currentUser?.name||'Administrador',cashierId:currentUser?.id||'',userId:currentUser?.id||'',cashId:userCashId(),id:uid('v'),number:invoiceNumber,date:today(),time:new Date().toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit'}),clientId:client.id,total,discount,method,status:method==='Crédito'?'Crédito':'Pagada',items:cart.map(i=>{let p=db.products.find(x=>x.id===i.id);let isVarios=String(p?.name||'').trim().toLowerCase()==='varios';return {...i,name:isVarios?(i.displayName||'VARIOS'):p.name,inventoryTrackedAtSale:!p.inventarioIlimitado}})};
  db.sales.unshift(sale);
  if(method!=='Crédito')db.cash.balance+=total;
  if(typeof log==='function')log('Venta registrada',sale.number);
