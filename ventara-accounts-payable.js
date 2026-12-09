@@ -77,6 +77,21 @@
     return changed;
   }
 
+  async function seedMissingPurchasePayables(){
+    const d=ensureArray();if(!d||mutationInFlight)return false;
+    const before=structuredClone(d),existing=new Set(d.accountsPayable.map(r=>String(r?.id||'')));
+    if(!seedFromCreditPurchases())return false;
+    const added=d.accountsPayable.filter(r=>!existing.has(String(r?.id||''))).map(r=>String(r.id));
+    if(!added.length)return false;
+    mutationInFlight=true;
+    try{
+      const synced=await persist(before,state=>added.every(idv=>(state.accountsPayable||[]).some(r=>String(r.id)===idv)));
+      if(!synced){notify('Se detectaron compras a crédito sin cuenta por pagar. La migración no se confirmó; no se dará por aplicada.');return false;}
+      notify('Se conciliaron '+added.length+' cuentas por pagar que faltaban en compras a crédito.');
+      return true;
+    }finally{mutationInFlight=false}
+  }
+
   async function persist(before,confirmRemote){
     try{
       if(before&&typeof window.persistCriticalChange==='function')return await window.persistCriticalChange(before,confirmRemote);
@@ -122,7 +137,7 @@
     b.type='button';
     b.className='btn btn-outline-primary';
     b.id='btn-ir-cuentas-por-pagar';
-    b.setAttribute('onclick','renderPayables()');
+    b.setAttribute('onclick','openVentaraPayables()');
     b.textContent='Cuentas por pagar';
     actions.appendChild(b);
   }
@@ -538,8 +553,8 @@
 
   // El botón [data-vap-open] ya tiene su propio listener.
   // No instalar otro listener global para evitar doble ejecución al abrir el módulo.
-  window.renderPayables=renderPayables;
+  window.renderPayables=async()=>{window[TAB_KEY]='payables';await seedMissingPurchasePayables();renderPayables()};
   window.__ventaraBackToSuppliers=()=>{window[TAB_KEY]='suppliers';if(typeof window.renderSuppliers==='function')window.renderSuppliers();else{const root=document.getElementById(ROOT_ID);if(root)renderSupplierPayablesButton(root)}};
-  window.openVentaraPayables=()=>{window[TAB_KEY]='payables';renderPayables()};
+  window.openVentaraPayables=window.renderPayables;
   window.ventaraAccountsPayable={render:renderPayables,openNew:openPayableModal,registerPayment:openPaymentModal,find};
 })();
