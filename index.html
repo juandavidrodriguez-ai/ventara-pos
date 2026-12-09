@@ -92,7 +92,7 @@ const seed={settings:{logo:'',business:'Ferretería El Constructor',legal:'Ferre
 {id:'p4',code:'7701001004',name:'Tornillo 1/4 x 2',category:'Fijación',unit:'UND',presentation:'Unidad',content:1,contentUnit:'UND',price:800,cost:350,stock:120,min:30,active:true},
 {id:'p5',code:'7701001005',name:'Pintura blanca 1 galón',category:'Pinturas',unit:'L',presentation:'Botella',content:3.785,contentUnit:'L',price:68000,cost:43000,stock:6,min:3,active:true}],clients:[{id:'c1',name:'Consumidor final',doc:'222222222222',phone:'',email:'',credit:0,balance:0},{id:'c2',name:'Juan Pérez',doc:'1000000000',phone:'3001112233',email:'juan@email.com',credit:500000,balance:0}],suppliers:[{id:'s1',name:'Distribuciones Andinas S.A.S.',nit:'901111222-3',phone:'3005558899',email:'ventas@andinas.com',balance:0}],sales:[],purchases:[],payments:[],expenses:[],quotes:[],orders:[],kardex:[],cash:{open:false,balance:0,opening:0,openedAt:null},users:[],audit:[]};
 let db=JSON.parse(localStorage.getItem(KEY)||'null')||structuredClone(seed);
-db.settings=db.settings||seed.settings;db.users=db.users||[];db.heldSales=db.heldSales||[];if(!db.settings.logo||db.settings.logo==='assets/ventara.png')db.settings.logo=VENTARA_LOGO;db.clients=(db.clients||[]).map(c=>({...c,creditEnabled:c.creditEnabled??(c.credit>0),creditDays:c.creditDays??30}));db.cash=db.cash||seed.cash;db.cash.movements=db.cash.movements||[];db.cash.closures=db.cash.closures||[];if(!db.settings.logo||db.settings.logo==='assets/ventara.png')db.settings.logo=VENTARA_LOGO;db.products=(db.products||[]).map(p=>({...p,image:p.image||'',presentation:p.presentation||'Unidad',content:p.content??1,contentUnit:p.contentUnit||p.unit||'UND'}));let cart=[];let posClient='c1';let creditMutationInFlight=false;let inventoryMutationInFlight=false;let purchaseMutationInFlight=false;let cashMutationInFlight=false;let saleReturnInFlight=false;
+db.settings=db.settings||seed.settings;db.users=db.users||[];db.heldSales=db.heldSales||[];if(!db.settings.logo||db.settings.logo==='assets/ventara.png')db.settings.logo=VENTARA_LOGO;db.clients=(db.clients||[]).map(c=>({...c,creditEnabled:c.creditEnabled??(c.credit>0),creditDays:c.creditDays??30}));db.cash=db.cash||seed.cash;db.cash.movements=db.cash.movements||[];db.cash.closures=db.cash.closures||[];if(!db.settings.logo||db.settings.logo==='assets/ventara.png')db.settings.logo=VENTARA_LOGO;db.products=(db.products||[]).map(p=>({...p,image:p.image||'',presentation:p.presentation||'Unidad',content:p.content??1,contentUnit:p.contentUnit||p.unit||'UND'}));let cart=[];let posClient='c1';let creditMutationInFlight=false;let inventoryMutationInFlight=false;let purchaseMutationInFlight=false;let cashMutationInFlight=false;let saleReturnInFlight=false;let catalogMutationInFlight=false;
 let currentUser=null;let currentSession=null;let currentCompanyId=null;let cloudSaveTimer=null;let cloudReady=false;let cloudUpdatedAt=null;let cloudSaveInFlight=false;let cloudSaveQueued=false;let cloudConflict=false;
 function localSave(){localStorage.setItem(KEY,JSON.stringify(db));}
 let cloudSavePromise=Promise.resolve(true);let cloudSavePendingCount=0;
@@ -333,13 +333,58 @@ async function savePurchase(){
 }
 function renderSuppliers(){document.getElementById('suppliers').innerHTML=pageHead('Proveedores','Maestro de proveedores y cuentas por pagar',`<button class="btn primary" onclick="openSupplierModal()">+ Proveedor</button>`)+`<div class="card">${table(['Proveedor','NIT','Teléfono','Correo','Por pagar','Acciones'],db.suppliers.map(s=>`<tr><td>${s.name}</td><td>${s.nit}</td><td>${s.phone}</td><td>${s.email}</td><td>${money(s.balance)}</td><td><button class="btn sm" onclick="openSupplierModal('${s.id}')">Editar</button></td></tr>`).join(''))}</div>`}
 function openSupplierModal(id=''){let s=db.suppliers.find(x=>x.id===id)||{name:'',nit:'',phone:'',email:'',balance:0};openModal(`<h2>${id?'Editar':'Nuevo'} proveedor</h2><div class="form"><div class="field"><label>Nombre / razón social</label><input id="s_name" value="${s.name}"></div><div class="field"><label>NIT</label><input id="s_nit" value="${s.nit}"></div><div class="field"><label>Teléfono</label><input id="s_phone" value="${s.phone}"></div><div class="field"><label>Correo</label><input id="s_email" value="${s.email}"></div></div><button class="btn primary" style="margin-top:15px" onclick="saveSupplier('${id}')">Guardar</button>`)}
-function saveSupplier(id){let s=db.suppliers.find(x=>x.id===id);let d={name:v('s_name'),nit:v('s_nit'),phone:v('s_phone'),email:v('s_email'),balance:s?.balance||0};if(s)Object.assign(s,d);else{d.id=uid('s');db.suppliers.push(d)}save();closeModal();renderSuppliers();toast('Proveedor guardado')}
+async function saveSupplier(id){
+ if(catalogMutationInFlight)return toast('Hay otra modificación de catálogo en curso. Espera la confirmación.');
+ const s=db.suppliers.find(x=>x.id===id),before=structuredClone(db),supplierId=id||uid('s'),data={id:supplierId,name:String(v('s_name')||'').trim(),nit:v('s_nit'),phone:v('s_phone'),email:v('s_email'),balance:s?.balance||0};
+ if(!data.name)return toast('Escribe el nombre del proveedor.');
+ catalogMutationInFlight=true;
+ try{if(s)Object.assign(s,data);else db.suppliers.push(data);
+  const synced=await persistCriticalChange(before,state=>(state.suppliers||[]).some(x=>String(x.id)===String(supplierId)&&x.name===data.name&&String(x.nit||'')===String(data.nit||'')));
+  if(!synced){renderSuppliers();return toast('El proveedor no se confirmó en la nube. No quedó guardado.')}
+  closeModal();renderSuppliers();toast('Proveedor guardado y confirmado en la nube');
+ }finally{catalogMutationInFlight=false}
+}
 function renderClients(){document.getElementById('clients').innerHTML=pageHead('Clientes','Clientes, línea de crédito y condiciones de pago',`<button class="btn primary" onclick="openClientModal()">+ Cliente</button>`)+`<div class="card">${table(['Cliente','Documento','Teléfono','Crédito','Saldo','Estado','Acciones'],db.clients.map(c=>`<tr><td>${c.name}</td><td>${c.doc}</td><td>${c.phone}</td><td>${money(c.credit)}</td><td>${money(c.balance)}</td><td>${c.balance>0?'<span class="badge warn">Pendiente</span>':'<span class="badge green">Al día</span>'}</td><td><button class="btn sm" onclick="openClientModal('${c.id}')">Editar</button>${c.id!=='c1'&&String(c.name||'').trim().toLowerCase()!=='consumidor final'?` <button class="btn sm danger" onclick="deleteClient('${c.id}')">Eliminar</button>`:''}</td></tr>`).join(''))}</div>`}
 function openClientModal(id=''){let c=db.clients.find(x=>x.id===id)||{name:'',doc:'',phone:'',email:'',credit:0,balance:0,creditDays:30,creditEnabled:false};openModal(`<h2>${id?'Editar':'Nuevo'} cliente</h2><p class="muted">Configura aquí la línea de crédito o el tradicional <b>fiado</b>.</p><div class="form"><div class="field"><label>Nombre</label><input id="c_name" value="${c.name}"></div><div class="field"><label>Documento</label><input id="c_doc" value="${c.doc}"></div><div class="field"><label>Teléfono</label><input id="c_phone" value="${c.phone}"></div><div class="field"><label>Correo</label><input id="c_email" value="${c.email}"></div><div class="field"><label>Límite de crédito / fiado</label><input id="c_credit" type="number" min="0" value="${c.credit}"></div><div class="field"><label>Plazo para pagar (días)</label><input id="c_days" type="number" min="0" value="${c.creditDays??30}"></div><div class="field"><label>Permitir fiado</label><select id="c_enabled"><option value="1" ${c.creditEnabled!==false?'selected':''}>Sí</option><option value="0" ${c.creditEnabled===false?'selected':''}>No</option></select></div></div><button class="btn primary" style="margin-top:15px" onclick="saveClient('${id}')">Guardar cliente</button>`)}
-function saveClient(id){let c=db.clients.find(x=>x.id===id);let d={name:v('c_name'),doc:v('c_doc'),phone:v('c_phone'),email:v('c_email'),credit:+v('c_credit'),creditDays:+v('c_days'),creditEnabled:v('c_enabled')==='1',balance:c?.balance||0};if(c)Object.assign(c,d);else{d.id=uid('c');db.clients.push(d)}save();closeModal();renderClients();toast('Cliente guardado')}
+async function saveClient(id){
+ if(catalogMutationInFlight)return toast('Hay otra modificación de catálogo en curso. Espera la confirmación.');
+ const c=db.clients.find(x=>x.id===id),before=structuredClone(db),clientId=id||uid('c'),data={id:clientId,name:String(v('c_name')||'').trim(),doc:v('c_doc'),phone:v('c_phone'),email:v('c_email'),credit:Number(v('c_credit'))||0,creditDays:Number(v('c_days'))||0,creditEnabled:v('c_enabled')==='1',balance:c?.balance||0};
+ if(!data.name)return toast('Escribe el nombre del cliente.');
+ if(data.credit<0||data.creditDays<0)return toast('El límite y el plazo no pueden ser negativos.');
+ catalogMutationInFlight=true;
+ try{if(c)Object.assign(c,data);else db.clients.push(data);
+  const synced=await persistCriticalChange(before,state=>(state.clients||[]).some(x=>String(x.id)===String(clientId)&&x.name===data.name&&String(x.doc||'')===String(data.doc||'')&&Math.abs((Number(x.credit)||0)-data.credit)<0.005));
+  if(!synced){renderClients();return toast('El cliente no se confirmó en la nube. No quedó guardado.')}
+  closeModal();renderClients();toast('Cliente guardado y confirmado en la nube');
+ }finally{catalogMutationInFlight=false}
+}
 function clientHasFinancialHistory(id){const client=(db.clients||[]).find(c=>String(c?.id??'')===String(id));return Math.abs(Number(client?.balance)||0)>0.005||(db.sales||[]).some(s=>String(s?.clientId??'')===String(id))||(db.payments||[]).some(p=>String(p?.clientId??'')===String(id))}
-function deleteClient(id){let c=db.clients.find(x=>x.id===id);if(!c)return;if(c.id==='c1'||String(c.name||'').trim().toLowerCase()==='consumidor final')return toast('Consumidor final no se puede eliminar');if(clientHasFinancialHistory(id))return toast('No se puede eliminar: este cliente tiene facturas o abonos en su historial. Conserva el cliente para proteger la cartera.');if(!confirm('¿Estás seguro de eliminar este cliente?'))return;db.clients=db.clients.filter(x=>x.id!==id);if(posClient===id)posClient='c1';save();renderClients();toast('Cliente eliminado')}
-function deleteCreditLine(id){let c=db.clients.find(x=>x.id===id);if(!c)return;if(clientHasFinancialHistory(id))return toast('No se puede eliminar esta línea: el cliente tiene facturas o abonos asociados. Conserva el historial y modifica solo las condiciones del crédito.');let pending=Number(c.balance||0);let message=pending>0?'Este cliente tiene saldo pendiente de '+money(pending)+'. ¿Deseas continuar?':'¿Eliminar la línea de crédito correspondiente a este cliente?';if(!confirm(message))return;db.clients=db.clients.filter(x=>x.id!==id);if(posClient===id)posClient='c1';save();renderReceivables();toast('Línea de crédito eliminada')}
+async function deleteClient(id){
+ if(catalogMutationInFlight)return toast('Hay otra modificación de catálogo en curso. Espera la confirmación.');
+ const c=db.clients.find(x=>x.id===id);if(!c)return;
+ if(c.id==='c1'||String(c.name||'').trim().toLowerCase()==='consumidor final')return toast('Consumidor final no se puede eliminar');
+ if(clientHasFinancialHistory(id))return toast('No se puede eliminar: este cliente tiene facturas o abonos en su historial. Conserva el cliente para proteger la cartera.');
+ if(!confirm('¿Estás seguro de eliminar este cliente?'))return;
+ const before=structuredClone(db),previousPosClient=posClient;catalogMutationInFlight=true;
+ try{db.clients=db.clients.filter(x=>x.id!==id);
+  const synced=await persistCriticalChange(before,state=>!(state.clients||[]).some(x=>String(x.id)===String(id)));
+  if(!synced){posClient=previousPosClient;renderClients();return toast('La eliminación no se confirmó en la nube. El cliente se conservó.')}
+  if(posClient===id)posClient='c1';renderClients();toast('Cliente eliminado y confirmado en la nube');
+ }finally{catalogMutationInFlight=false}
+}
+async function deleteCreditLine(id){
+ if(catalogMutationInFlight)return toast('Hay otra modificación de catálogo en curso. Espera la confirmación.');
+ const c=db.clients.find(x=>x.id===id);if(!c)return;
+ if(clientHasFinancialHistory(id))return toast('No se puede eliminar esta línea: el cliente tiene facturas o abonos asociados. Conserva el historial y modifica solo las condiciones del crédito.');
+ const pending=Number(c.balance||0),message=pending>0?'Este cliente tiene saldo pendiente de '+money(pending)+'. ¿Deseas continuar?':'¿Eliminar la línea de crédito correspondiente a este cliente?';
+ if(!confirm(message))return;
+ const before=structuredClone(db),previousPosClient=posClient;catalogMutationInFlight=true;
+ try{db.clients=db.clients.filter(x=>x.id!==id);
+  const synced=await persistCriticalChange(before,state=>!(state.clients||[]).some(x=>String(x.id)===String(id)));
+  if(!synced){posClient=previousPosClient;renderReceivables();return toast('La eliminación no se confirmó en la nube. El cliente se conservó.')}
+  if(posClient===id)posClient='c1';renderReceivables();toast('Línea de crédito eliminada y confirmada en la nube');
+ }finally{catalogMutationInFlight=false}
+}
 
 let orphanReconcileBackups=new Map();
 function getOrphanClientGroups(){
