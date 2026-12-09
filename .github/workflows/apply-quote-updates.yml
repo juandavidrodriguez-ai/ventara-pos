@@ -3,6 +3,13 @@ name: Apply quotation updates
 on:
   push:
     branches: [main]
+    paths:
+      - 'tools/replace_quote_module.py'
+      - 'tools/fix_quote_js.py'
+      - 'tools/fix_quote_whatsapp.py'
+      - 'tools/add_quote_styles.py'
+      - 'tools/fix_iva_module_placement.py'
+      - '.github/workflows/apply-quote-updates.yml'
 permissions:
   contents: write
 jobs:
