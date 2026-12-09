@@ -131,10 +131,10 @@ async function persistCriticalChange(before,confirmRemote){
  if(!synced&&currentCompanyId){
   try{
    const {data,error}=await supabaseClient.from('ventara_state').select('state,updated_at').eq('company_id',currentCompanyId).maybeSingle();
-   if(!error&&data?.state&&typeof confirmRemote==='function'&&confirmRemote(data.state)){
+   if(error){cloudConflict=true;cloudReady=false;toast('No se pudo verificar el resultado de la operación. Ventara quedó bloqueado para evitar duplicados; recarga y verifica el historial antes de repetirla.')}else if(data?.state&&typeof confirmRemote==='function'&&confirmRemote(data.state)){
     db=data.state;cloudUpdatedAt=data.updated_at;cloudReady=true;cloudConflict=false;localSave();synced=true;
    }
-  }catch(error){console.error('[VENTARA] No se pudo verificar la operación crítica:',error)}
+  }catch(error){cloudConflict=true;cloudReady=false;console.error('[VENTARA] No se pudo verificar la operación crítica:',error);toast('No se pudo comprobar si el cambio llegó a la nube. Recarga Ventara antes de volver a intentarlo.')}
  }
  if(!synced){db=before;localSave()}
  return synced;
@@ -212,8 +212,8 @@ async function finishSale(methodOverride,totalOverride){
  if(!synced){
   try{
    const check=await supabaseClient.from('ventara_state').select('state,updated_at').eq('company_id',currentCompanyId).maybeSingle();
-   if(!check.error&&check.data?.state?.sales?.some(x=>x.id===sale.id)){cloudUpdatedAt=check.data.updated_at;db=check.data.state;localSave();synced=true}
-  }catch(verifyError){console.error('[VENTARA] No se pudo verificar una posible confirmación de factura:',verifyError)}
+   if(!check.error&&check.data?.state?.sales?.some(x=>x.id===sale.id)){cloudUpdatedAt=check.data.updated_at;db=check.data.state;localSave();synced=true}else if(check.error){cloudConflict=true;cloudReady=false;toast('No se pudo verificar si la factura llegó a la nube. Ventara quedó bloqueado para evitar una factura duplicada; recarga y revisa el historial antes de repetir la venta.')}
+  }catch(verifyError){cloudConflict=true;cloudReady=false;console.error('[VENTARA] No se pudo verificar una posible confirmación de factura:',verifyError);toast('No se pudo comprobar si la factura se guardó. Recarga Ventara y revisa el historial antes de volver a vender.')}
  }
  if(!synced){db=before;localSave();toast('La nube no confirmó esta factura. No se imprimió ni se cerró la venta; los productos y la cartera se restauraron. Revisa la conexión y vuelve a intentar.');return null}
  posClient='c1';cart=[];closeModal();renderPOS();toast('FACTURA sincronizada y confirmada · '+sale.number);return sale
