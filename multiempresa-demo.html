@@ -61,6 +61,7 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_W0fVWD2v8X8pcnU-aSiAyQ_iDlmbcAj
 const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 const $ = id => document.getElementById(id);
 let activeCompanyId = null;
+let currentUserId = null;
 const companySlugs = {
   "ferreteria-oliva-demo": "Ferretería Oliva Demo",
   "lavadero-demo": "Lavadero Demo"
@@ -70,9 +71,11 @@ function errorText(e) { return e?.message || "No fue posible completar la operac
 async function refreshSession() {
   const {data:{session}} = await client.auth.getSession();
   if (!session) {
+    currentUserId = null;
     $("authView").classList.remove("hidden"); $("workspace").classList.add("hidden");
     $("signOut").classList.add("hidden"); $("userLabel").textContent=""; return;
   }
+  currentUserId = session.user.id;
   $("authView").classList.add("hidden"); $("workspace").classList.remove("hidden");
   $("signOut").classList.remove("hidden"); $("userLabel").textContent=session.user.email;
   await loadCompanies();
@@ -81,8 +84,8 @@ async function loadCompanies() {
   const {data: companies,error} = await client.from("companies")
     .select("id,name,slug,business_type,status").eq("status","active").order("name");
   if(error) { message("workspaceMessage",error.message,"error"); return; }
-  const {data: memberships,membershipError} = await client.from("company_memberships")
-    .select("company_id,role_key,status").eq("status","active");
+  const {data: memberships,error: membershipError} = await client.from("company_memberships")
+    .select("company_id,role_key,status").eq("status","active").eq("user_id",currentUserId);
   if(membershipError) { message("workspaceMessage",membershipError.message,"error"); return; }
   const allowed = new Map((memberships||[]).map(m=>[m.company_id,m.role_key]));
   const visible = (companies||[]).filter(c=>allowed.has(c.id));
@@ -152,7 +155,6 @@ $("signup").addEventListener("click",async()=>{
 $("joinFerreteria").addEventListener("click",()=>join("ferreteria-oliva-demo"));
 $("joinLavadero").addEventListener("click",()=>join("lavadero-demo"));
 $("signOut").addEventListener("click",async()=>{await client.auth.signOut();activeCompanyId=null;await refreshSession();});
-client.auth.onAuthStateChange((_event,session)=>{ if(!session){activeCompanyId=null;refreshSession();} });
 refreshSession();
 </script>
 </body>
