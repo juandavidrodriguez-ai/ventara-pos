@@ -70,12 +70,13 @@ async function openCompany(company,membership){
  // Re-check membership before every company context switch; never trust only a saved selection.
  const {data:allowed,error:ae}=await client.from("company_memberships").select("company_id,role_key,status").eq("company_id",company.id).eq("user_id",user.id).eq("status","active").maybeSingle();
  if(ae||!allowed){showMessage("workspaceMessage",ae?ae.message:"No tienes acceso activo a esta empresa.","error");return;}
- const [{data:state,error:se},{data:modules,error:mo},{data:account,error:ac}]=await Promise.all([
+ const [{data:state,error:se},{data:modules,error:mo},{data:account,error:ac},{data:demoRecords,error:de}]=await Promise.all([
   client.from("ventara_state").select("company_id,state,updated_at").eq("company_id",company.id).maybeSingle(),
   client.from("company_modules").select("module_key,enabled").eq("company_id",company.id).order("module_key"),
-  client.from("ventara_accounts").select("id,username,full_name,role,active").eq("company_id",company.id).eq("user_id",user.id).maybeSingle()
+  client.from("ventara_accounts").select("id,username,full_name,role,active").eq("company_id",company.id).eq("user_id",user.id).maybeSingle(),
+  client.from("demo_records").select("id,module_key,title,payload,created_at").eq("company_id",company.id).order("created_at")
  ]);
- if(se||mo||ac){showMessage("workspaceMessage",[se,mo,ac].filter(Boolean).map(x=>x.message).join(" · "),"error");return;}
+ if(se||mo||ac||de){showMessage("workspaceMessage",[se,mo,ac,de].filter(Boolean).map(x=>x.message).join(" · "),"error");return;}
  if(!state){showMessage("workspaceMessage","La empresa no tiene estado operativo inicializado. No se abre el POS.","error");return;}
  // Scope any local cache by both identity and tenant; this page does not write to local storage.
  const localContext="ventara_pos_v1:"+user.id+":"+company.id;
@@ -85,11 +86,43 @@ async function openCompany(company,membership){
  const s=state.state||{};
  const metrics=[["Productos",count(s.products)],["Clientes",count(s.clients)],["Ventas",count(s.sales)],["Compras",count(s.purchases)]];
  $("metrics").innerHTML="";for(const [label,value] of metrics){const el=document.createElement("div");el.className="metric";const t=document.createElement("span");t.className="muted";t.textContent=label;const v=document.createElement("strong");v.textContent=value;el.append(t,v);$("metrics").append(el);}
- $("modules").innerHTML="";$("moduleCards").innerHTML="";$("moduleView").classList.add("hidden");for(const mod of modules||[]){const title=names[mod.module_key]||mod.module_key;const el=document.createElement("div");el.className="module";const n=document.createElement("strong");n.textContent=title;const st=document.createElement("span");st.className=mod.enabled?"on":"off";st.textContent=mod.enabled?"Activo":"Desactivado";el.append(n,st);$("modules").append(el);const card=document.createElement("div");card.className="module-card";const h=document.createElement("h4");h.textContent=title;const p=document.createElement("p");p.textContent=mod.enabled?"Módulo habilitado para esta empresa.":"Este módulo está desactivado para esta empresa.";const b=document.createElement("button");b.textContent=mod.enabled?"Abrir módulo":"No disponible";b.disabled=!mod.enabled;if(mod.enabled)b.addEventListener("click",()=>openModule(title,mod.module_key,s,company));card.append(h,p,b);$("moduleCards").append(card);}
+ $("modules").innerHTML="";$("moduleCards").innerHTML="";$("moduleView").classList.add("hidden");for(const mod of modules||[]){const title=names[mod.module_key]||mod.module_key;const el=document.createElement("div");el.className="module";const n=document.createElement("strong");n.textContent=title;const st=document.createElement("span");st.className=mod.enabled?"on":"off";st.textContent=mod.enabled?"Activo":"Desactivado";el.append(n,st);$("modules").append(el);const card=document.createElement("div");card.className="module-card";const h=document.createElement("h4");h.textContent=title;const p=document.createElement("p");p.textContent=mod.enabled?"Módulo habilitado para esta empresa.":"Este módulo está desactivado para esta empresa.";const b=document.createElement("button");b.textContent=mod.enabled?"Abrir módulo":"No disponible";b.disabled=!mod.enabled;if(mod.enabled)b.addEventListener("click",()=>openModule(title,mod.module_key,s,company,demoRecords||[]));card.append(h,p,b);$("moduleCards").append(card);}
  $("accountNotice").textContent=account?"Cuenta POS vinculada: "+(account.full_name||account.username)+" · Rol operativo: "+account.role+".":"Esta membresía todavía no tiene una cuenta operativa POS vinculada. Por seguridad, no se habilita la entrada al POS hasta crear y asignar esa cuenta correctamente.";
  $("companyPanel").classList.remove("hidden");$("companyPanel").scrollIntoView({behavior:"smooth",block:"start"});
 }
-function openModule(title,key,state,company){const view=$("moduleView");view.innerHTML="";const h=document.createElement("h3");h.textContent=title+" · "+company.name;const p=document.createElement("p");p.className="muted";p.textContent="Entorno de demostración separado para esta empresa.";const note=document.createElement("div");note.className="notice";note.textContent="MODO DE PRUEBA · Solo lectura. No se guardan movimientos ni se modifica información.";view.append(h,p,note);if(key==="cash"){const isLavadero=company.business_type!=="ferreteria";const demo=isLavadero?{opening:100000,income:220000,expense:30000,moves:[["Apertura de caja","08:00","$ 100.000","Entrada"],["Servicios del día","10:15","$ 220.000","Entrada"],["Compra de insumos","11:40","$ 30.000","Salida"]]}:{opening:150000,income:380000,expense:45000,moves:[["Apertura de caja","08:00","$ 150.000","Entrada"],["Venta mostrador","09:25","$ 250.000","Entrada"],["Ingreso adicional","10:40","$ 130.000","Entrada"],["Compra de insumos","11:10","$ 45.000","Salida"]]};const money=n=>"$ "+n.toLocaleString("es-CO");const current=demo.opening+demo.income-demo.expense;const stats=document.createElement("div");stats.className="grid";for(const [label,value] of [["Estado de caja","Cerrada"],["Saldo inicial",money(demo.opening)],["Entradas",money(demo.income)],["Salidas",money(demo.expense)],["Saldo calculado",money(current)]]){const item=document.createElement("div");item.className="metric";const l=document.createElement("span");l.className="muted";l.textContent=label;const v=document.createElement("strong");v.textContent=value;item.append(l,v);stats.append(item);}const section=document.createElement("h4");section.textContent="Movimientos de ejemplo";const empty=document.createElement("div");empty.className="notice";empty.textContent="Estos movimientos son ficticios y se muestran únicamente para comprobar cómo se vería Caja dentro de cada empresa. No se han guardado en la base de datos ni afectan saldos reales.";const table=document.createElement("div");table.style.overflowX="auto";const t=document.createElement("table");t.style.width="100%";t.style.borderCollapse="collapse";const head=document.createElement("tr");for(const label of ["Concepto","Hora","Valor","Tipo"]){const th=document.createElement("th");th.textContent=label;th.style.textAlign="left";th.style.padding="10px 7px";th.style.borderBottom="1px solid #dce6ed";head.append(th);}t.append(head);for(const move of demo.moves){const tr=document.createElement("tr");for(const value of move){const td=document.createElement("td");td.textContent=value;td.style.padding="10px 7px";td.style.borderBottom="1px solid #edf1f4";tr.append(td);}t.append(tr);}table.append(t);const actions=document.createElement("div");actions.className="row";for(const label of ["Abrir caja","Registrar ingreso","Registrar egreso","Cerrar caja"]){const b=document.createElement("button");b.textContent=label;b.disabled=true;actions.append(b);}view.append(stats,section,empty,table,actions);}else{const stats=document.createElement("div");stats.className="grid";const pairs=key==="sales"?[["Ventas registradas",count(state.sales)]]:key==="inventory"?[["Productos de prueba",count(state.products)]]:key==="credit"?[["Clientes de prueba",count(state.clients)]]:key==="purchases"?[["Compras de prueba",count(state.purchases)]]:key==="payables"?[["Cuentas por pagar",0]]:[[ "Registros disponibles",0 ]];for(const [label,value] of pairs){const item=document.createElement("div");item.className="metric";const l=document.createElement("span");l.className="muted";l.textContent=label;const v=document.createElement("strong");v.textContent=value;item.append(l,v);stats.append(item);}const empty=document.createElement("div");empty.className="notice";empty.textContent="Esta vista todavía no tiene registros de demostración cargados. No representa datos de una empresa real.";view.append(stats,empty);}const back=document.createElement("button");back.textContent="Volver a los módulos";back.addEventListener("click",()=>view.classList.add("hidden"));view.append(back);view.classList.remove("hidden");view.scrollIntoView({behavior:"smooth",block:"nearest"});}
+function openModule(title,key,state,company,demoRecords){
+ const view=$("moduleView");view.innerHTML="";
+ const h=document.createElement("h3");h.textContent=title+" · "+company.name;
+ const p=document.createElement("p");p.className="muted";p.textContent="Información cargada para esta empresa. Los datos se consultan con el identificador de empresa activo.";
+ const note=document.createElement("div");note.className="notice";note.textContent="MODO DE PRUEBA · Solo lectura. No se guardan movimientos ni se modifica información.";
+ view.append(h,p,note);
+ const stateKeys={sales:"sales",inventory:"products",credit:"clients",purchases:"purchases",payables:"payments",cash:"cash",reports:"audit"};
+ const sourceKey=stateKeys[key];
+ const items=sourceKey?(Array.isArray(state[sourceKey])?state[sourceKey]:[]):[];
+ const records=(demoRecords||[]).filter(r=>r.module_key===key);
+ const heading=document.createElement("h4");heading.textContent="Registros cargados en este módulo";view.append(heading);
+ const rows=[];
+ for(const item of items){rows.push({Origen:"Estado de la empresa",...item});}
+ for(const item of records){rows.push({Origen:"Registro de demostración",Registro:item.title,...(item.payload||{})});}
+ if(key==="cash"){
+  const cash=state.cash||{};
+  rows.push({Origen:"Estado de caja",Estado:cash.open?"Abierta":"Cerrada","Saldo inicial":cash.opening??0,Saldo:cash.balance??0});
+ }
+ if(!rows.length){
+  const empty=document.createElement("div");empty.className="notice";empty.textContent="Este módulo está activo, pero todavía no tiene registros cargados para esta empresa. No se mostrarán datos inventados.";view.append(empty);
+ }else{
+  const tableWrap=document.createElement("div");tableWrap.style.overflowX="auto";
+  const table=document.createElement("table");table.style.width="100%";table.style.borderCollapse="collapse";
+  const keys=[...new Set(rows.flatMap(row=>Object.keys(row)))];
+  const header=document.createElement("tr");
+  for(const keyName of keys){const th=document.createElement("th");th.textContent=keyName;th.style.textAlign="left";th.style.padding="10px 8px";th.style.borderBottom="1px solid #dce6ed";header.append(th);}
+  table.append(header);
+  for(const row of rows){const tr=document.createElement("tr");for(const keyName of keys){const td=document.createElement("td");const value=row[keyName];td.textContent=value===null||value===undefined?"—":typeof value==="object"?JSON.stringify(value):String(value);td.style.padding="10px 8px";td.style.borderBottom="1px solid #edf1f4";tr.append(td);}table.append(tr);}
+  tableWrap.append(table);view.append(tableWrap);
+ }
+ const back=document.createElement("button");back.textContent="Volver a los módulos";back.addEventListener("click",()=>view.classList.add("hidden"));view.append(back);
+ view.classList.remove("hidden");view.scrollIntoView({behavior:"smooth",block:"nearest"});
+}
 $("showSignup").addEventListener("click",()=> $("signupPanel").classList.toggle("hidden"));
 $("signup").addEventListener("click",async()=>{
  const email=$("signupEmail").value.trim(),password=$("signupPassword").value;
