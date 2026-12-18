@@ -132,9 +132,15 @@ async function selectCompany(company,role) {
   if(!(records||[]).length) $("records").innerHTML="<li>No hay registros demo para esta empresa.</li>";
 }
 async function join(slug) {
-  const {error}=await client.rpc("demo_join_company",{p_slug:slug});
-  if(error) { message("workspaceMessage",error.message,"error"); return; }
-  message("workspaceMessage","Membresía de prueba agregada correctamente.","success");
+  const ids = {
+    "ferreteria-oliva-demo":"10000000-0000-4000-8000-000000000001",
+    "lavadero-demo":"20000000-0000-4000-8000-000000000002"
+  };
+  const {error}=await client.from("company_memberships").insert({
+    company_id:ids[slug],user_id:currentUserId,role_key:"viewer",status:"active"
+  });
+  if(error && !/duplicate key/i.test(error.message)) { message("workspaceMessage",error.message,"error"); return; }
+  message("workspaceMessage","Membresía de prueba agregada. El usuario solo recibe rol de consulta.","success");
   await loadCompanies();
 }
 $("login").addEventListener("click",async()=>{
