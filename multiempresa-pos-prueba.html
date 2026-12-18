@@ -65,7 +65,8 @@ async function loadMemberships(){
  }
  if(!ids.includes("20000000-0000-4000-8000-000000000002")){const join=document.createElement("button");join.className="primary";join.textContent="Solicitar acceso de consulta al Lavadero Demo";join.addEventListener("click",joinDemoLavadero);$("companyList").append(join);}
 }
-async function joinDemoLavadero(){const {error}=await client.from("company_memberships").insert({company_id:"20000000-0000-4000-8000-000000000002",user_id:user.id,role_key:"viewer",status:"active"});if(error){showMessage("workspaceMessage",error.message,"error");return;}showMessage("workspaceMessage","Acceso de consulta al Lavadero Demo concedido. No se habilitan ventas ni cambios.","success");await loadMemberships();}\nasync function openCompany(company,membership){
+async function joinDemoLavadero(){const {error}=await client.from("company_memberships").insert({company_id:"20000000-0000-4000-8000-000000000002",user_id:user.id,role_key:"viewer",status:"active"});if(error){showMessage("workspaceMessage",error.message,"error");return;}showMessage("workspaceMessage","Acceso de consulta al Lavadero Demo concedido. No se habilitan ventas ni cambios.","success");await loadMemberships();}
+async function openCompany(company,membership){
  // Re-check membership before every company context switch; never trust only a saved selection.
  const {data:allowed,error:ae}=await client.from("company_memberships").select("company_id,role_key,status").eq("company_id",company.id).eq("user_id",user.id).eq("status","active").maybeSingle();
  if(ae||!allowed){showMessage("workspaceMessage",ae?ae.message:"No tienes acceso activo a esta empresa.","error");return;}
@@ -88,6 +89,17 @@ async function joinDemoLavadero(){const {error}=await client.from("company_membe
  $("accountNotice").textContent=account?"Cuenta POS vinculada: "+(account.full_name||account.username)+" · Rol operativo: "+account.role+".":"Esta membresía todavía no tiene una cuenta operativa POS vinculada. Por seguridad, no se habilita la entrada al POS hasta crear y asignar esa cuenta correctamente.";
  $("companyPanel").classList.remove("hidden");$("companyPanel").scrollIntoView({behavior:"smooth",block:"start"});
 }
+$("showSignup").addEventListener("click",()=> $("signupPanel").classList.toggle("hidden"));
+$("signup").addEventListener("click",async()=>{
+ const email=$("signupEmail").value.trim(),password=$("signupPassword").value;
+ if(!email||password.length<8){showMessage("loginMessage","Escribe un correo y una contraseña de al menos 8 caracteres.","error");return;}
+ $("signup").disabled=true;
+ const {data,error}=await client.auth.signUp({email,password,options:{emailRedirectTo:window.location.href.split("#")[0]}});
+ $("signup").disabled=false;
+ if(error){showMessage("loginMessage",error.message,"error");return;}
+ if(data.session){user=data.user;await loadMemberships();showMessage("workspaceMessage","Identidad creada. Solicita acceso de consulta únicamente al Lavadero Demo.","success");}
+ else showMessage("loginMessage","Cuenta creada. Revisa el correo para confirmar el registro. El enlace debe regresar a esta pantalla de pruebas; luego inicia sesión y solicita acceso al Lavadero Demo.","success");
+});
 $("login").addEventListener("click",async()=>{const email=$("email").value.trim(),password=$("password").value;if(!email||!password)return showMessage("loginMessage","Escribe el correo y la contraseña.","error");$("login").disabled=true;const {data,error}=await client.auth.signInWithPassword({email,password});$("login").disabled=false;if(error)return showMessage("loginMessage",error.message,"error");user=data.user;await loadMemberships();});
 $("logout").addEventListener("click",async()=>{await client.auth.signOut();user=null;memberships=[];$("workspace").classList.add("hidden");$("companyPanel").classList.add("hidden");$("loginPanel").classList.remove("hidden");$("password").value="";});
 client.auth.onAuthStateChange((event,session)=>{if(event==="SIGNED_OUT"){user=null;$("workspace").classList.add("hidden");$("loginPanel").classList.remove("hidden");}});
