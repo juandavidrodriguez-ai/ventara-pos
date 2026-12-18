@@ -127,3 +127,22 @@ Esta pantalla no se ha desplegado ni conectado al dominio. No modifica `index.ht
 ### Próximo bloqueo antes de conectar módulos del POS
 
 Hay que provisionar de forma segura una cuenta operativa por membresía (sin elevar el rol de consulta a administrador), y crear una segunda identidad demo con membresía exclusiva al Lavadero. Después se probará que cada identidad solo vea su empresa. No habilitar escrituras hasta completar esa prueba.
+
+
+### Fase 2.1 — alta de segunda identidad de prueba (18 de diciembre de 2026)
+
+Se amplió la pantalla aislada para permitir:
+- Crear una identidad de prueba mediante Supabase Auth (correo nuevo y contraseña nueva de prueba).
+- Confirmar el registro por correo cuando el proyecto tenga confirmación de email habilitada.
+- Solicitar desde la sesión autenticada una membresía `viewer` únicamente para Lavadero Demo, aprovechando la política RLS de auto-incorporación limitada a las dos empresas ficticias.
+- Mantener las operaciones del POS bloqueadas y sin crear una cuenta operativa.
+
+La membresía de auto-incorporación está restringida en RLS a `auth.uid()`, rol `viewer`, estado `active` y los UUID de las dos empresas demo. No permite autoasignarse permisos de administrador ni entrar a empresas reales.
+
+Validación del archivo después del cambio: JavaScript compila sin errores de sintaxis; referencia únicamente al proyecto Supabase de pruebas; alta de usuario y acceso demo de consulta; no hay llamadas de actualización o eliminación. La única escritura es el alta de membresía viewer en el Lavadero Demo, autorizada por la política RLS existente.
+
+Pendiente para ejecutar el ensayo A/B:
+- Abrir esta versión desde una URL de prueba publicada; el archivo aún no se ha desplegado.
+- Confirmar que la URL de retorno de confirmación de correo esté permitida en la configuración Auth del proyecto de pruebas.
+- Registrar una segunda identidad con un correo controlado por el usuario y completar confirmación de correo si está activa.
+- Comprobar que esa segunda identidad solo vea Lavadero Demo y que la primera conserve sus membresías demo actuales.
