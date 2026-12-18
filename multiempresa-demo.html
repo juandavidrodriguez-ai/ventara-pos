@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ventara · Prueba multiempresa</title>
+<style>
+:root{font-family:Inter,Segoe UI,Arial,sans-serif;color:#183247;background:#f3f7fa;font-synthesis:none}
+*{box-sizing:border-box}body{margin:0;min-height:100vh}
+header{background:#075b70;color:#fff;padding:20px 5vw;display:flex;justify-content:space-between;align-items:center;gap:16px}
+.brand{font-size:21px;font-weight:800;letter-spacing:.3px}.brand small{display:block;font-size:11px;font-weight:500;opacity:.8;margin-top:4px}
+main{max-width:1050px;margin:32px auto;padding:0 18px}
+.panel{background:#fff;border:1px solid #dce6ed;border-radius:16px;padding:24px;box-shadow:0 10px 28px #0b42520d;margin-bottom:18px}
+h1{font-size:26px;margin:0 0 8px}h2{font-size:18px;margin:0 0 14px}p{color:#65788a;line-height:1.5}
+.auth{max-width:460px;margin:8vh auto}.field{display:grid;gap:6px;margin:13px 0}.field label{font-size:13px;font-weight:700;color:#536879}.field input{border:1px solid #cad8e2;border-radius:9px;padding:12px;font:inherit}
+button{border:0;border-radius:9px;padding:11px 15px;font-weight:700;cursor:pointer;background:#eaf0f4;color:#234052}
+button.primary{background:#0799ce;color:white}button.dark{background:#075b70;color:white}button:disabled{opacity:.5;cursor:wait}
+.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}.muted{font-size:13px;color:#718394}.notice{border-radius:10px;padding:12px 14px;background:#edf7fb;color:#075b70;font-size:13px;line-height:1.5;margin:14px 0}.error{background:#fff0ef;color:#a12b22}.success{background:#eaf8f0;color:#17633c}
+.hidden{display:none!important}.companies{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}.company{border:1px solid #dce6ed;border-radius:13px;padding:17px}.company h3{margin:0 0 5px}.company p{font-size:13px;margin:4px 0 14px}.module-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.module{border:1px solid #dce6ed;border-radius:10px;padding:13px}.module strong{display:block;margin-bottom:5px}.enabled{color:#168253}.disabled{color:#a36a16}.records{padding-left:20px;color:#536879}.top-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+footer{text-align:center;color:#8a9aa7;font-size:12px;padding:24px}
+@media(max-width:600px){header{align-items:flex-start;flex-direction:column}.panel{padding:18px}h1{font-size:22px}}
+</style>
+</head>
+<body>
+<header><div class="brand">VENTARA <small>ENTORNO AISLADO · DEMOSTRACIÓN MULTIEMPRESA</small></div><div class="top-actions"><span id="userLabel" class="muted" style="color:#d9edf3"></span><button id="signOut" class="hidden">Cerrar sesión</button></div></header>
+<main>
+<section id="authView" class="panel auth">
+<h1>Acceso de prueba</h1>
+<p>Registra dos usuarios de prueba o inicia sesión. Esta página solo utiliza empresas y datos ficticios del proyecto aislado.</p>
+<div class="field"><label for="email">Correo de prueba</label><input id="email" type="email" autocomplete="username" placeholder="tu-correo-de-prueba"></div>
+<div class="field"><label for="password">Contraseña</label><input id="password" type="password" autocomplete="current-password" placeholder="Mínimo 8 caracteres"></div>
+<div class="row"><button id="login" class="primary">Iniciar sesión</button><button id="signup">Crear usuario de prueba</button></div>
+<div id="authMessage" class="notice">No uses la contraseña de tu cuenta real de Ventara. Crea una contraseña exclusiva para esta prueba.</div>
+</section>
+
+<section id="workspace" class="hidden">
+<div class="panel">
+<div class="row" style="justify-content:space-between"><div><h1>Mis empresas</h1><p>Solo aparecen las empresas donde tu usuario tiene una membresía activa.</p></div><span class="muted" id="memberCount"></span></div>
+<div id="companies" class="companies"></div>
+<div class="notice">Para probar un usuario con varias empresas, agrega ambos negocios a este usuario. Después cierra sesión y crea otro usuario al que le agregues solo uno.</div>
+<div class="row">
+<button id="joinFerreteria">Agregar Ferretería Oliva Demo</button>
+<button id="joinLavadero">Agregar Lavadero Demo</button>
+</div>
+<div id="workspaceMessage" class="notice hidden"></div>
+</div>
+<div id="companyDetail" class="panel hidden">
+<div class="row" style="justify-content:space-between"><div><h2 id="companyName"></h2><p id="companyType"></p></div><span class="muted" id="companyRole"></span></div>
+<h2>Módulos de esta empresa</h2>
+<div id="modules" class="module-grid"></div>
+<h2 style="margin-top:22px">Registros ficticios visibles</h2>
+<ul id="records" class="records"></ul>
+</div>
+</section>
+</main>
+<footer>Prototipo de validación. No conectado a la base de datos ni al inicio de sesión de clientes de Ventara.</footer>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SUPABASE_URL = "https://aoxkxhiwvkjrkzlwtdpi.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_W0fVWD2v8X8pcnU-aSiAyQ_iDlmbcAj";
+const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+const $ = id => document.getElementById(id);
+let activeCompanyId = null;
+const companySlugs = {
+  "ferreteria-oliva-demo": "Ferretería Oliva Demo",
+  "lavadero-demo": "Lavadero Demo"
+};
+function message(id,text,type="") { const el=$(id); el.textContent=text; el.className="notice"+(type?" "+type:""); }
+function errorText(e) { return e?.message || "No fue posible completar la operación."; }
+async function refreshSession() {
+  const {data:{session}} = await client.auth.getSession();
+  if (!session) {
+    $("authView").classList.remove("hidden"); $("workspace").classList.add("hidden");
+    $("signOut").classList.add("hidden"); $("userLabel").textContent=""; return;
+  }
+  $("authView").classList.add("hidden"); $("workspace").classList.remove("hidden");
+  $("signOut").classList.remove("hidden"); $("userLabel").textContent=session.user.email;
+  await loadCompanies();
+}
+async function loadCompanies() {
+  const {data: companies,error} = await client.from("companies")
+    .select("id,name,slug,business_type,status").eq("status","active").order("name");
+  if(error) { message("workspaceMessage",error.message,"error"); return; }
+  const {data: memberships,membershipError} = await client.from("company_memberships")
+    .select("company_id,role_key,status").eq("status","active");
+  if(membershipError) { message("workspaceMessage",membershipError.message,"error"); return; }
+  const allowed = new Map((memberships||[]).map(m=>[m.company_id,m.role_key]));
+  const visible = (companies||[]).filter(c=>allowed.has(c.id));
+  $("memberCount").textContent=visible.length+" empresa(s) habilitada(s)";
+  $("companies").innerHTML="";
+  if(!visible.length) {
+    $("companies").innerHTML='<div class="company"><strong>Aún no tienes empresas de prueba.</strong><p>Usa los botones de abajo para agregarte a una o a las dos empresas demo.</p></div>';
+    $("companyDetail").classList.add("hidden");
+    return;
+  }
+  for(const c of visible) {
+    const card=document.createElement("div"); card.className="company";
+    const h=document.createElement("h3"); h.textContent=c.name;
+    const p=document.createElement("p"); p.textContent=c.business_type==="ferreteria"?"Ferretería · Operación comercial":"Lavadero · Servicios";
+    const b=document.createElement("button"); b.className="dark"; b.textContent="Entrar a esta empresa";
+    b.addEventListener("click",()=>selectCompany(c,allowed.get(c.id)));
+    card.append(h,p,b); $("companies").append(card);
+  }
+  if(activeCompanyId && visible.some(c=>c.id===activeCompanyId)) {
+    const c=visible.find(c=>c.id===activeCompanyId); await selectCompany(c,allowed.get(c.id));
+  } else $("companyDetail").classList.add("hidden");
+}
+async function selectCompany(company,role) {
+  activeCompanyId=company.id;
+  $("companyName").textContent=company.name;
+  $("companyType").textContent=company.business_type==="ferreteria"?"Tipo de negocio: Ferretería":"Tipo de negocio: Lavadero";
+  $("companyRole").textContent="Tu rol: "+role;
+  $("companyDetail").classList.remove("hidden");
+  const {data: modules,error: moduleError}=await client.from("company_modules")
+    .select("module_key,enabled,settings").eq("company_id",company.id).order("module_key");
+  if(moduleError) { message("workspaceMessage",moduleError.message,"error"); return; }
+  $("modules").innerHTML="";
+  for(const m of modules||[]) {
+    const item=document.createElement("div"); item.className="module";
+    const name=document.createElement("strong"); name.textContent=({sales:"Ventas",inventory:"Inventario",credit:"Crédito y fiados",purchases:"Compras",payables:"Cuentas por pagar",cash:"Caja",reports:"Reportes"})[m.module_key]||m.module_key;
+    const state=document.createElement("span"); state.className=m.enabled?"enabled":"disabled"; state.textContent=m.enabled?"Activo":"Desactivado";
+    item.append(name,state); $("modules").append(item);
+  }
+  const {data: records,error: recordsError}=await client.from("demo_records")
+    .select("title,module_key").eq("company_id",company.id).order("title");
+  if(recordsError) { message("workspaceMessage",recordsError.message,"error"); return; }
+  $("records").innerHTML="";
+  for(const r of records||[]) { const li=document.createElement("li"); li.textContent=r.title+" · "+r.module_key; $("records").append(li); }
+  if(!(records||[]).length) $("records").innerHTML="<li>No hay registros demo para esta empresa.</li>";
+}
+async function join(slug) {
+  const {error}=await client.rpc("demo_join_company",{p_slug:slug});
+  if(error) { message("workspaceMessage",error.message,"error"); return; }
+  message("workspaceMessage","Membresía de prueba agregada correctamente.","success");
+  await loadCompanies();
+}
+$("login").addEventListener("click",async()=>{
+  const email=$("email").value.trim(),password=$("password").value;
+  if(!email||!password) return message("authMessage","Escribe correo y contraseña.","error");
+  const {error}=await client.auth.signInWithPassword({email,password});
+  if(error) return message("authMessage",errorText(error),"error");
+  await refreshSession();
+});
+$("signup").addEventListener("click",async()=>{
+  const email=$("email").value.trim(),password=$("password").value;
+  if(!email||password.length<8) return message("authMessage","Escribe un correo y una contraseña de al menos 8 caracteres.","error");
+  const {data,error}=await client.auth.signUp({email,password});
+  if(error) return message("authMessage",errorText(error),"error");
+  if(data.session) { message("authMessage","Usuario creado. Ya puedes agregar las empresas demo.","success"); await refreshSession(); }
+  else message("authMessage","Cuenta creada. Revisa el correo para confirmar la dirección y luego inicia sesión.","success");
+});
+$("joinFerreteria").addEventListener("click",()=>join("ferreteria-oliva-demo"));
+$("joinLavadero").addEventListener("click",()=>join("lavadero-demo"));
+$("signOut").addEventListener("click",async()=>{await client.auth.signOut();activeCompanyId=null;await refreshSession();});
+client.auth.onAuthStateChange((_event,session)=>{ if(!session){activeCompanyId=null;refreshSession();} });
+refreshSession();
+</script>
+</body>
+</html>
