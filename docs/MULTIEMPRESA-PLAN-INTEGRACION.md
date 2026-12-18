@@ -63,3 +63,36 @@ Estado: análisis de integración, sin cambios al POS ni a producción.
 ## Criterio para avanzar
 
 No se conectará ni desplegará el POS hasta que el frontend de pruebas apunte exclusivamente al proyecto Supabase de pruebas, la capa operativa esté creada con RLS y la prueba de aislamiento entre dos usuarios sea satisfactoria.
+
+
+## Avance verificado — 18 de diciembre de 2026
+
+### Fase 1 — base operativa aislada (implementada en pruebas)
+
+Se creó y aplicó la migración `20261218170000_create_ventara_operational_multiempresa_foundation.sql` únicamente en el proyecto Supabase `ventara-multiempresa-pruebas`.
+
+Incluye:
+
+- `ventara_accounts`: cuentas asociadas a una empresa y a una membresía; una misma identidad puede tener una cuenta distinta por empresa.
+- `ventara_state`: estado operativo del POS en una fila independiente por empresa.
+- `ventara_invoice_counters`: consecutivos separados por empresa, con prefijos de demostración `D` y `L`.
+- RLS habilitado en las tres tablas, con políticas por membresía activa y rol.
+- La RPC de consecutivos valida identidad, membresía activa y permiso `sales.write`; no permite ejecutar a `anon`.
+
+Verificaciones realizadas:
+
+- Las tres tablas nuevas tienen RLS activado.
+- Se verificó que un usuario sin membresía no ve filas de `ventara_state` (0 filas).
+- Se verificó que la cuenta demo autorizada ve las dos filas de las dos empresas demo a las que actualmente pertenece.
+- Se verificó que `anon` no puede ejecutar la RPC de consecutivos.
+
+Nota de seguridad: el Advisor marca la RPC de consecutivos por ser una función `SECURITY DEFINER` ejecutable por usuarios autenticados. Es una operación privilegiada deliberada y acotada: valida membresía y permiso antes de incrementar solo el contador de la empresa indicada. No se debe quitar esa protección sin sustituirla por un mecanismo transaccional igualmente seguro. El Advisor también señala que la protección contra contraseñas filtradas está desactivada en Auth; no se modificó esa configuración durante esta migración.
+
+### Lo que todavía no está hecho
+
+- El frontend del POS aún no fue conectado a estas tablas.
+- El login actual todavía presupone una sola empresa por usuario; falta implementar el selector después de iniciar sesión.
+- No se importaron datos reales ni se habilitó facturación operativa.
+- No se creó un segundo usuario de prueba: la verificación de aislamiento entre dos identidades distintas queda pendiente antes de abrir escrituras del POS.
+
+No publicar esta rama como producción. No conectar el dominio ni la base de datos real.
