@@ -88,5 +88,5 @@ begin
 end;
 $function$;
 
-revoke all on function public.ventara_register_sale_atomic(uuid,jsonb,timestamptz,uuid,text) from public;
-grant execute on function public.ventara_register_sale_atomic(uuid,jsonb,timestamptz,uuid,text) to authenticated;
+revoke all on function public.ventara_register_sale_atomic(uuid,jsonb,timestamptz,uuid,text) from public, anon;
+grant execute on function public.ventara_register_sale_atomic(uuid,jsonb,timestamptz,uuid,text) to authenticated, service_role;
