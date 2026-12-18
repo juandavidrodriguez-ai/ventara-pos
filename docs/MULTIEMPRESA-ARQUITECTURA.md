@@ -168,3 +168,27 @@ Migraciones registradas:
 - `20261218161402_revoke_anon_access_from_multiempresa_tables`
 
 **Alcance y pendientes:** esto demuestra que el aislamiento de datos y la configuración modular son viables en la base de datos de prueba. Todavía no implementa ni valida el inicio de sesión visual, selector de empresas, panel de superadministrador, permisos completos por módulo en la interfaz, ni la adaptación del frontend actual. No copiar ni migrar datos de producción hasta completar esas pruebas y el plan de respaldo/restauración.
+
+
+## Segunda etapa — selector de empresas y prueba de acceso (18 de diciembre de 2026)
+
+Se añadió un prototipo separado en `multiempresa-demo.html` y se publicó como Edge Function del proyecto aislado `ventara-multiempresa-pruebas`:
+- Función: `multiempresa-demo`, estado reportado por Supabase: ACTIVE, versión 2.
+- Sirve únicamente la interfaz de demostración; no recibe ni expone claves secretas.
+- El navegador usa la publishable key del proyecto de pruebas y Supabase Auth.
+- La página permite crear/iniciar sesión de usuarios de prueba, incorporarse a las empresas demo, ver el selector de empresas, consultar los módulos habilitados y ver registros ficticios.
+- La página no se conecta al proyecto de producción ni usa el login de clientes.
+
+Seguridad de la incorporación demo:
+- Se sustituyó una primera función SECURITY DEFINER pública por una política RLS de inserción directa.
+- Un usuario autenticado solo puede agregarse a las dos empresas ficticias y únicamente con rol `viewer`.
+- No puede asignarse a sí mismo propietario o administrador.
+- El Security Advisor volvió a quedar sin alertas después de retirar la función SECURITY DEFINER pública.
+
+Pruebas adicionales en transacciones revertidas:
+- Un usuario con membresía en dos empresas ve exactamente dos empresas y tres registros ficticios.
+- Un usuario con membresía en una sola empresa ve exactamente una empresa y un registro.
+- Un usuario nuevo puede incorporarse como `viewer` y solo ve la empresa a la que se agregó.
+- La política bloquea el intento de autoasignarse el rol `owner`.
+
+**Pendiente de prueba manual:** crear dos cuentas demo desde la interfaz, verificar el comportamiento real del correo de confirmación de Auth en el navegador y comprobar la experiencia visual en escritorio/móvil. La publicación de la Edge Function se reporta ACTIVE, pero la respuesta HTTP y el flujo de navegador no han sido verificados desde esta sesión. La URL de esta demostración no debe compartirse como acceso de producción.
