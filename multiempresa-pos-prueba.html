@@ -132,7 +132,7 @@ function openModule(title,key,state,company,demoRecords,moduleData){
  };
  // Prioridad de fuente: tablas operativas; luego estado legado; por último muestras demo. Nunca se suman fuentes paralelas.
  const rows=actualRows[key]?.length?[...actualRows[key]]:items.length?items.map(item=>({Origen:"Estado de la empresa",...item})):records.map(item=>({Origen:"Registro de demostración",Registro:item.title,...(item.payload||{})}));
- if(key==="cash"&&state.cash&&Object.keys(state.cash).length){
+ if(key==="cash"&&!actualRows[key]?.length&&!items.length&&state.cash&&Object.keys(state.cash).length){
   const cash=state.cash;
   rows.push({Origen:"Estado de caja",Estado:cash.open?"Abierta":"Cerrada","Saldo inicial":cash.opening??0,Saldo:cash.balance??0});
  }
