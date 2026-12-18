@@ -96,3 +96,34 @@ Nota de seguridad: el Advisor marca la RPC de consecutivos por ser una función 
 - No se creó un segundo usuario de prueba: la verificación de aislamiento entre dos identidades distintas queda pendiente antes de abrir escrituras del POS.
 
 No publicar esta rama como producción. No conectar el dominio ni la base de datos real.
+
+
+### Fase 2 — primera pantalla de contexto multiempresa (18 de diciembre de 2026)
+
+Se creó `multiempresa-pos-prueba.html` en la rama aislada. Es una pantalla independiente del POS de producción y se conecta exclusivamente al proyecto Supabase de pruebas.
+
+Comportamiento implementado:
+- Inicio de sesión con Supabase Auth del proyecto de pruebas.
+- Consulta de membresías activas del usuario autenticado.
+- Selector que muestra únicamente empresas autorizadas.
+- Revalidación de la membresía al cambiar de empresa.
+- Carga de módulos y estado operativo filtrados por el `company_id` seleccionado.
+- Indicadores de conteo de productos, clientes, ventas y compras, sin mostrar ni modificar registros.
+- Aviso cuando falta la cuenta operativa POS individual de esa empresa.
+- No hay escrituras, ventas, inventario, abonos, compras ni reserva de consecutivos en esta pantalla.
+
+Verificación adicional de datos en la base de pruebas:
+- Hay dos filas de estado operativo ficticio, una por empresa.
+- La identidad demo existente tiene dos membresías activas.
+- La tabla `ventara_accounts` todavía tiene cero cuentas vinculadas. Por tanto, la pantalla no puede abrir el POS operativo; lo bloquea de forma intencional.
+
+Archivo de prueba: `multiempresa-pos-prueba.html` en la rama `multiempresa/interfaz-prueba`.
+
+URL de vista previa del archivo en GitHub:
+https://github.com/juandavidrodriguez-ai/ventara-pos/blob/multiempresa/interfaz-prueba/multiempresa-pos-prueba.html
+
+Esta pantalla no se ha desplegado ni conectado al dominio. No modifica `index.html`, `main`, GitHub Pages, Vercel de producción, dominio, DNS ni Supabase de producción.
+
+### Próximo bloqueo antes de conectar módulos del POS
+
+Hay que provisionar de forma segura una cuenta operativa por membresía (sin elevar el rol de consulta a administrador), y crear una segunda identidad demo con membresía exclusiva al Lavadero. Después se probará que cada identidad solo vea su empresa. No habilitar escrituras hasta completar esa prueba.
