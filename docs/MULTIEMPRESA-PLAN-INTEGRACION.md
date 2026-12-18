@@ -146,3 +146,13 @@ Pendiente para ejecutar el ensayo A/B:
 - Confirmar que la URL de retorno de confirmación de correo esté permitida en la configuración Auth del proyecto de pruebas.
 - Registrar una segunda identidad con un correo controlado por el usuario y completar confirmación de correo si está activa.
 - Comprobar que esa segunda identidad solo vea Lavadero Demo y que la primera conserve sus membresías demo actuales.
+
+
+### Vista previa publicada para la prueba (18 de diciembre de 2026)
+
+Se publicó una vista previa independiente en el proyecto Vercel `ventara-multiempresa-demo`, con un archivo estático autocontenido. Deployment `dpl_3VdfQiMxH5xRJVXLBmG6t7Jann6N`, estado `READY`, URL:
+https://ventara-multiempresa-demo-ido3odllf-juandavidrodriguez-9469.vercel.app/
+
+La publicación es una vista previa sin alias ni dominio asignado; no se promovió a producción ni se tocó el deployment anterior ni la configuración de dominios. El contenido se comprobó mediante respuesta HTTP 200 y se verificó que el HTML servido corresponde a la pantalla de pruebas y apunta al proyecto Supabase de pruebas.
+
+Antes de que el registro por correo funcione, puede ser necesario añadir la URL exacta de la vista previa a Authentication → URL Configuration → Redirect URLs en el proyecto Supabase de pruebas. No cambiar Site URL ni activar/desactivar confirmación de correo como atajo.
