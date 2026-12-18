@@ -221,7 +221,7 @@ async function finishSale(methodOverride,totalOverride){
  localSave();
  const state=structuredClone(db);
  state.users=(state.users||[]).map(u=>{const x={...u};delete x.passwordHash;return x});
- let synced=false;
+ let synced=false,remoteRefreshed=false;
  try{
   const result=await supabaseClient.rpc('ventara_register_sale_atomic',{
    p_company_id:currentCompanyId,
@@ -243,9 +243,9 @@ async function finishSale(methodOverride,totalOverride){
    const check=await supabaseClient.from('ventara_state').select('state,updated_at').eq('company_id',currentCompanyId).maybeSingle();
    if(check.error)throw check.error;
    if(check.data?.state?.sales?.some(x=>x.id===sale.id)){
-    db=check.data.state;cloudUpdatedAt=check.data.updated_at;localSave();synced=true;
+    db=check.data.state;cloudUpdatedAt=check.data.updated_at;localSave();synced=true;remoteRefreshed=true;
    }else if(check.data?.state){
-    db=check.data.state;cloudUpdatedAt=check.data.updated_at;localSave();
+    db=check.data.state;cloudUpdatedAt=check.data.updated_at;localSave();remoteRefreshed=true;
    }
   }catch(verifyError){
    cloudConflict=true;cloudReady=false;
@@ -253,7 +253,7 @@ async function finishSale(methodOverride,totalOverride){
    toast('No se pudo comprobar si la factura llegó a la nube. Ventara quedó bloqueado para evitar duplicados; recarga y revisa el historial antes de repetir la venta.');
   }
  }
- if(!synced){if(!cloudConflict){toast('La nube no confirmó esta factura. No se imprimió ni se cerró la venta; revisa la conexión y el historial antes de volver a intentar.')}return null}
+ if(!synced){if(!remoteRefreshed&&!cloudConflict){db=before;localSave()}if(!cloudConflict){toast('La nube no confirmó esta factura. No se imprimió ni se cerró la venta; revisa la conexión y el historial antes de volver a intentar.')}return null}
  const confirmedSale=db.sales.find(x=>x.id===sale.id)||sale;
  if(confirmedSale.number==='PENDING'){confirmedSale.number=sale.number}
  posClient='c1';cart=[];closeModal();renderPOS();toast('FACTURA sincronizada y confirmada · '+confirmedSale.number);return confirmedSale
