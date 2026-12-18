@@ -14,6 +14,8 @@ declare
   v_number text;
   v_updated_at timestamptz;
   v_sales jsonb;
+  v_audit jsonb;
+  v_saved_state jsonb;
   v_match_count integer;
 begin
   if auth.uid() is null
@@ -52,13 +54,27 @@ begin
   into v_sales
   from jsonb_array_elements(p_state->'sales') with ordinality as t(s, ord);
 
+  v_saved_state := jsonb_set(p_state, '{sales}', coalesce(v_sales, '[]'::jsonb), true);
+
+  if jsonb_typeof(p_state->'audit') = 'array' then
+    select jsonb_agg(
+      case when a->>'action' = 'Venta registrada' and a->>'detail' = 'PENDING'
+        then jsonb_set(a, '{detail}', to_jsonb(v_number), true)
+        else a
+      end order by ord
+    )
+    into v_audit
+    from jsonb_array_elements(p_state->'audit') with ordinality as t(a, ord);
+    v_saved_state := jsonb_set(v_saved_state, '{audit}', coalesce(v_audit, '[]'::jsonb), true);
+  end if;
+
   v_updated_at := greatest(
     clock_timestamp(),
     coalesce(p_expected_updated_at + interval '1 microsecond', clock_timestamp())
   );
 
   update public.ventara_state
-     set state = jsonb_set(p_state, '{sales}', coalesce(v_sales, '[]'::jsonb), true),
+     set state = v_saved_state,
          updated_at = v_updated_at,
          updated_by = p_updated_by
    where company_id = p_company_id
