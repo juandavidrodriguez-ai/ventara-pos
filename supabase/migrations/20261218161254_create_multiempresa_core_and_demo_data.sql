@@ -83,7 +83,7 @@ insert into public.module_catalog(module_key,name,description,category) values
  ('credit','Crédito y fiados','Cartera, abonos y facturas a crédito','finanzas'),
  ('purchases','Compras','Compras y recepción de mercancía','operacion'),
  ('payables','Cuentas por pagar','Obligaciones con proveedores','finanzas'),
- ('cash','Caja','Apertura, cierre y movimientos de caja'),
+ ('cash','Caja','Apertura, cierre y movimientos de caja','finanzas'),
  ('reports','Reportes','Indicadores y exportaciones','analitica') on conflict do nothing;
 
 create or replace function private.is_platform_admin()
