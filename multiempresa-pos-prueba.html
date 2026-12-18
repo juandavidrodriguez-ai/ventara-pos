@@ -121,9 +121,6 @@ function openModule(title,key,state,company,demoRecords,moduleData){
  const items=sourceKey?(Array.isArray(state[sourceKey])?state[sourceKey]:[]):[];
  const records=(demoRecords||[]).filter(r=>r.module_key===key);
  const heading=document.createElement("h4");heading.textContent="Registros cargados en este módulo";view.append(heading);
- const rows=[];
- for(const item of items){rows.push({Origen:"Estado de la empresa",...item});}
- for(const item of records){rows.push({Origen:"Registro de demostración",Registro:item.title,...(item.payload||{})});}
  const actualRows={
   inventory:(moduleData.products||[]).map(x=>({Origen:"Inventario",Producto:x.name,SKU:x.sku,Código:x.barcode,Unidad:x.unit,Precio:x.price,Existencia:x.unlimited_stock?"Ilimitada":x.stock,Activo:x.active?"Sí":"No"})),
   credit:[...(moduleData.customers||[]).map(x=>({Origen:"Cliente",Cliente:x.name,Identificación:x.identification,Teléfono:x.phone,"Crédito habilitado":x.credit_enabled?"Sí":"No","Límite de crédito":x.credit_limit,Activo:x.active?"Sí":"No"})),...(moduleData.creditPayments||[]).map(x=>({Origen:"Abono",Factura:x.invoice_id,Valor:x.amount,Fecha:x.paid_at,Método:x.method,Referencia:x.reference}))],
@@ -133,9 +130,10 @@ function openModule(title,key,state,company,demoRecords,moduleData){
   cash:[...(moduleData.cashSessions||[]).map(x=>({Origen:"Sesión de caja",Estado:x.status,"Apertura":x.opening_amount,"Cierre":x.closing_amount,"Abierta":x.opened_at,"Cerrada":x.closed_at})),...(moduleData.cashMovements||[]).map(x=>({Origen:"Movimiento",Tipo:x.movement_type,Categoría:x.category,Descripción:x.description,Valor:x.amount,Fecha:x.occurred_at}))],
   reports:[]
  };
- rows.push(...(actualRows[key]||[]));
- if(key==="cash"){
-  const cash=state.cash||{};
+ // Prioridad de fuente: tablas operativas; luego estado legado; por último muestras demo. Nunca se suman fuentes paralelas.
+ const rows=actualRows[key]?.length?[...actualRows[key]]:items.length?items.map(item=>({Origen:"Estado de la empresa",...item})):records.map(item=>({Origen:"Registro de demostración",Registro:item.title,...(item.payload||{})}));
+ if(key==="cash"&&state.cash&&Object.keys(state.cash).length){
+  const cash=state.cash;
   rows.push({Origen:"Estado de caja",Estado:cash.open?"Abierta":"Cerrada","Saldo inicial":cash.opening??0,Saldo:cash.balance??0});
  }
  if(!rows.length){
