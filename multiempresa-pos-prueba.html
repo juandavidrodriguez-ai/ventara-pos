@@ -94,13 +94,13 @@ async function openCompany(company,membership){
  const queryErrors=[se,mo,ac,de,eprod,ecust,einv,esup,epur,epay,ecpay,ecs,ecm,epi,eii].filter(Boolean);
  if(queryErrors.length){showMessage("workspaceMessage",queryErrors.map(x=>x.message).join(" · "),"error");return;}
  const moduleData={products:products||[],customers:customers||[],invoices:invoices||[],suppliers:suppliers||[],purchases:purchases||[],payables:payables||[],creditPayments:creditPayments||[],cashSessions:cashSessions||[],cashMovements:cashMovements||[],purchaseItems:purchaseItems||[],invoiceItems:invoiceItems||[]};
- if(!state){showMessage("workspaceMessage","La empresa no tiene estado operativo inicializado. No se abre el POS.","error");return;}
+ if(!state && !["owner","admin"].includes(allowed.role_key)){/* Las membresías de consulta no reciben el JSON agregado del estado. Los módulos se alimentan desde tablas aisladas por empresa y permiso. */}
  // Scope any local cache by both identity and tenant; this page does not write to local storage.
  const localContext="ventara_pos_v1:"+user.id+":"+company.id;
  $("companyPanel").dataset.context=localContext;
  $("companyName").textContent=company.name;$("companyRole").textContent="Membresía: "+allowed.role_key;
  $("companyDescription").textContent=company.business_type==="ferreteria"?"Entorno ficticio de ferretería.":"Entorno ficticio de lavadero.";
- const s=state.state||{};
+ const s=state?.state||{};
  const demoRows=demoRecords||[];
  const demoCount=key=>demoRows.filter(r=>r.module_key===key).length;
  const metrics=[["Productos",moduleData.products.length+demoCount("inventory")],["Clientes",moduleData.customers.length+demoCount("credit")],["Ventas / facturas",moduleData.invoices.length+demoCount("sales")],["Compras",moduleData.purchases.length+demoCount("purchases")]];
