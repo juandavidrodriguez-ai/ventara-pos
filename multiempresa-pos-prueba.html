@@ -70,13 +70,30 @@ async function openCompany(company,membership){
  // Re-check membership before every company context switch; never trust only a saved selection.
  const {data:allowed,error:ae}=await client.from("company_memberships").select("company_id,role_key,status").eq("company_id",company.id).eq("user_id",user.id).eq("status","active").maybeSingle();
  if(ae||!allowed){showMessage("workspaceMessage",ae?ae.message:"No tienes acceso activo a esta empresa.","error");return;}
- const [{data:state,error:se},{data:modules,error:mo},{data:account,error:ac},{data:demoRecords,error:de}]=await Promise.all([
+ const [{data:state,error:se},{data:modules,error:mo},{data:account,error:ac},{data:demoRecords,error:de},
+  {data:products,error:eprod},{data:customers,error:ecust},{data:invoices,error:einv},
+  {data:suppliers,error:esup},{data:purchases,error:epur},{data:payables,error:epay},
+  {data:creditPayments,error:ecpay},{data:cashSessions,error:ecs},{data:cashMovements,error:ecm},
+  {data:purchaseItems,error:epi},{data:invoiceItems,error:eii}]=await Promise.all([
   client.from("ventara_state").select("company_id,state,updated_at").eq("company_id",company.id).maybeSingle(),
   client.from("company_modules").select("module_key,enabled").eq("company_id",company.id).order("module_key"),
   client.from("ventara_accounts").select("id,username,full_name,role,active").eq("company_id",company.id).eq("user_id",user.id).maybeSingle(),
-  client.from("demo_records").select("id,module_key,title,payload,created_at").eq("company_id",company.id).order("created_at")
+  client.from("demo_records").select("id,module_key,title,payload,created_at").eq("company_id",company.id).order("created_at"),
+  client.from("ventara_products").select("id,sku,barcode,name,unit,price,stock,unlimited_stock,active").eq("company_id",company.id).order("name"),
+  client.from("ventara_customers").select("id,name,identification,phone,credit_enabled,credit_limit,active").eq("company_id",company.id).order("name"),
+  client.from("ventara_sales_invoices").select("id,invoice_number,customer_id,issued_at,total,status,payment_status").eq("company_id",company.id).order("issued_at",{ascending:false}),
+  client.from("ventara_suppliers").select("id,name,identification,phone,active").eq("company_id",company.id).order("name"),
+  client.from("ventara_purchases").select("id,supplier_id,invoice_number,purchased_at,total,status").eq("company_id",company.id).order("purchased_at",{ascending:false}),
+  client.from("ventara_payables").select("id,supplier_id,supplier_invoice,issued_at,due_at,total,paid,status").eq("company_id",company.id).order("due_at"),
+  client.from("ventara_credit_payments").select("id,customer_id,invoice_id,amount,paid_at,method,reference").eq("company_id",company.id).order("paid_at",{ascending:false}),
+  client.from("ventara_cash_sessions").select("id,status,opening_amount,closing_amount,opened_at,closed_at").eq("company_id",company.id).order("opened_at",{ascending:false}),
+  client.from("ventara_cash_movements").select("id,session_id,movement_type,category,description,amount,occurred_at").eq("company_id",company.id).order("occurred_at",{ascending:false}),
+  client.from("ventara_purchase_items").select("id,purchase_id,product_id,description,quantity,unit_cost,line_total").eq("company_id",company.id),
+  client.from("ventara_sales_invoice_items").select("id,invoice_id,product_id,description,quantity,unit_price,line_total").eq("company_id",company.id)
  ]);
- if(se||mo||ac||de){showMessage("workspaceMessage",[se,mo,ac,de].filter(Boolean).map(x=>x.message).join(" · "),"error");return;}
+ const queryErrors=[se,mo,ac,de,eprod,ecust,einv,esup,epur,epay,ecpay,ecs,ecm,epi,eii].filter(Boolean);
+ if(queryErrors.length){showMessage("workspaceMessage",queryErrors.map(x=>x.message).join(" · "),"error");return;}
+ const moduleData={products:products||[],customers:customers||[],invoices:invoices||[],suppliers:suppliers||[],purchases:purchases||[],payables:payables||[],creditPayments:creditPayments||[],cashSessions:cashSessions||[],cashMovements:cashMovements||[],purchaseItems:purchaseItems||[],invoiceItems:invoiceItems||[]};
  if(!state){showMessage("workspaceMessage","La empresa no tiene estado operativo inicializado. No se abre el POS.","error");return;}
  // Scope any local cache by both identity and tenant; this page does not write to local storage.
  const localContext="ventara_pos_v1:"+user.id+":"+company.id;
@@ -86,13 +103,13 @@ async function openCompany(company,membership){
  const s=state.state||{};
  const demoRows=demoRecords||[];
  const demoCount=key=>demoRows.filter(r=>r.module_key===key).length;
- const metrics=[["Productos",count(s.products)+demoCount("inventory")],["Clientes",count(s.clients)+demoCount("credit")],["Ventas / servicios",count(s.sales)+demoCount("sales")],["Compras",count(s.purchases)+demoCount("purchases")]];
+ const metrics=[["Productos",moduleData.products.length+demoCount("inventory")],["Clientes",moduleData.customers.length+demoCount("credit")],["Ventas / facturas",moduleData.invoices.length+demoCount("sales")],["Compras",moduleData.purchases.length+demoCount("purchases")]];
  $("metrics").innerHTML="";for(const [label,value] of metrics){const el=document.createElement("div");el.className="metric";const t=document.createElement("span");t.className="muted";t.textContent=label;const v=document.createElement("strong");v.textContent=value;el.append(t,v);$("metrics").append(el);}
- $("modules").innerHTML="";$("moduleCards").innerHTML="";$("moduleView").classList.add("hidden");for(const mod of modules||[]){const title=names[mod.module_key]||mod.module_key;const el=document.createElement("div");el.className="module";const n=document.createElement("strong");n.textContent=title;const st=document.createElement("span");st.className=mod.enabled?"on":"off";st.textContent=mod.enabled?"Activo":"Desactivado";el.append(n,st);$("modules").append(el);const card=document.createElement("div");card.className="module-card";const h=document.createElement("h4");h.textContent=title;const p=document.createElement("p");p.textContent=mod.enabled?"Módulo habilitado para esta empresa.":"Este módulo está desactivado para esta empresa.";const b=document.createElement("button");b.textContent=mod.enabled?"Abrir módulo":"No disponible";b.disabled=!mod.enabled;if(mod.enabled)b.addEventListener("click",()=>openModule(title,mod.module_key,s,company,demoRecords||[]));card.append(h,p,b);$("moduleCards").append(card);}
+ $("modules").innerHTML="";$("moduleCards").innerHTML="";$("moduleView").classList.add("hidden");for(const mod of modules||[]){const title=names[mod.module_key]||mod.module_key;const el=document.createElement("div");el.className="module";const n=document.createElement("strong");n.textContent=title;const st=document.createElement("span");st.className=mod.enabled?"on":"off";st.textContent=mod.enabled?"Activo":"Desactivado";el.append(n,st);$("modules").append(el);const card=document.createElement("div");card.className="module-card";const h=document.createElement("h4");h.textContent=title;const p=document.createElement("p");p.textContent=mod.enabled?"Módulo habilitado para esta empresa.":"Este módulo está desactivado para esta empresa.";const b=document.createElement("button");b.textContent=mod.enabled?"Abrir módulo":"No disponible";b.disabled=!mod.enabled;if(mod.enabled)b.addEventListener("click",()=>openModule(title,mod.module_key,s,company,demoRecords||[],moduleData));card.append(h,p,b);$("moduleCards").append(card);}
  $("accountNotice").textContent=account?"Cuenta POS vinculada: "+(account.full_name||account.username)+" · Rol operativo: "+account.role+".":"Esta membresía todavía no tiene una cuenta operativa POS vinculada. Por seguridad, no se habilita la entrada al POS hasta crear y asignar esa cuenta correctamente.";
  $("companyPanel").classList.remove("hidden");$("companyPanel").scrollIntoView({behavior:"smooth",block:"start"});
 }
-function openModule(title,key,state,company,demoRecords){
+function openModule(title,key,state,company,demoRecords,moduleData){
  const view=$("moduleView");view.innerHTML="";
  const h=document.createElement("h3");h.textContent=title+" · "+company.name;
  const p=document.createElement("p");p.className="muted";p.textContent="Información cargada para esta empresa. Los datos se consultan con el identificador de empresa activo.";
@@ -106,6 +123,16 @@ function openModule(title,key,state,company,demoRecords){
  const rows=[];
  for(const item of items){rows.push({Origen:"Estado de la empresa",...item});}
  for(const item of records){rows.push({Origen:"Registro de demostración",Registro:item.title,...(item.payload||{})});}
+ const actualRows={
+  inventory:(moduleData.products||[]).map(x=>({Origen:"Inventario",Producto:x.name,SKU:x.sku,Código:x.barcode,Unidad:x.unit,Precio:x.price,Existencia:x.unlimited_stock?"Ilimitada":x.stock,Activo:x.active?"Sí":"No"})),
+  credit:[...(moduleData.customers||[]).map(x=>({Origen:"Cliente",Cliente:x.name,Identificación:x.identification,Teléfono:x.phone,"Crédito habilitado":x.credit_enabled?"Sí":"No","Límite de crédito":x.credit_limit,Activo:x.active?"Sí":"No"})),...(moduleData.creditPayments||[]).map(x=>({Origen:"Abono",Factura:x.invoice_id,Valor:x.amount,Fecha:x.paid_at,Método:x.method,Referencia:x.reference}))],
+  sales:[...(moduleData.invoices||[]).map(x=>({Origen:"Factura",Número:x.invoice_number,Fecha:x.issued_at,Total:x.total,Estado:x.status,"Estado de pago":x.payment_status})),...(moduleData.invoiceItems||[]).map(x=>({Origen:"Detalle de factura",Factura:x.invoice_id,Producto:x.description,Cantidad:x.quantity,"Precio unitario":x.unit_price,Total:x.line_total}))],
+  purchases:[...(moduleData.suppliers||[]).map(x=>({Origen:"Proveedor",Proveedor:x.name,Identificación:x.identification,Teléfono:x.phone,Activo:x.active?"Sí":"No"})),...(moduleData.purchases||[]).map(x=>({Origen:"Compra",Factura:x.invoice_number,Fecha:x.purchased_at,Total:x.total,Estado:x.status})),...(moduleData.purchaseItems||[]).map(x=>({Origen:"Detalle de compra",Compra:x.purchase_id,Producto:x.description,Cantidad:x.quantity,"Costo unitario":x.unit_cost,Total:x.line_total}))],
+  payables:(moduleData.payables||[]).map(x=>({Origen:"Cuenta por pagar",Factura:x.supplier_invoice,Emisión:x.issued_at,Vencimiento:x.due_at,Total:x.total,Abonado:x.paid,Pendiente:Number(x.total)-Number(x.paid),Estado:x.status})),
+  cash:[...(moduleData.cashSessions||[]).map(x=>({Origen:"Sesión de caja",Estado:x.status,"Apertura":x.opening_amount,"Cierre":x.closing_amount,"Abierta":x.opened_at,"Cerrada":x.closed_at})),...(moduleData.cashMovements||[]).map(x=>({Origen:"Movimiento",Tipo:x.movement_type,Categoría:x.category,Descripción:x.description,Valor:x.amount,Fecha:x.occurred_at}))],
+  reports:[]
+ };
+ rows.push(...(actualRows[key]||[]));
  if(key==="cash"){
   const cash=state.cash||{};
   rows.push({Origen:"Estado de caja",Estado:cash.open?"Abierta":"Cerrada","Saldo inicial":cash.opening??0,Saldo:cash.balance??0});
