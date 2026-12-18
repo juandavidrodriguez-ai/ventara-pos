@@ -1,0 +1,65 @@
+# Plan de integración multiempresa de VENTARA POS
+
+Estado: análisis de integración, sin cambios al POS ni a producción.
+
+## Límites de seguridad
+
+- La rama de trabajo es `multiempresa/interfaz-prueba`; no se integra a `main`.
+- La única base de datos permitida para esta fase es el proyecto Supabase de pruebas `ventara-multiempresa-pruebas`.
+- No cambiar el proyecto Supabase de producción, dominio, DNS, GitHub Pages ni datos reales.
+- No desplegar el POS de esta rama hasta eliminar y verificar todas las referencias a los servicios de producción.
+
+## Hallazgos del análisis del código actual
+
+1. El archivo `index.html` del POS inicializa Supabase con una URL y una clave publicable del proyecto de producción. Por tanto, no se debe publicar ni ejecutar esta copia para pruebas multiempresa tal como está.
+2. El inicio de sesión actual usa `ventara_auth_email`, después consulta `ventara_accounts` y espera exactamente una cuenta por usuario (`maybeSingle()`). No contempla todavía que una persona pueda pertenecer a varias empresas y elegir una.
+3. La carga y persistencia de datos se hacen en una fila de `ventara_state` por `company_id`. Este modelo puede servir como primera etapa de migración, siempre que la tabla esté en el proyecto de pruebas, tenga RLS estricto y cada operación valide la membresía de la empresa.
+4. La numeración de facturas usa la RPC `ventara_next_invoice_number` con `p_company_id`. Esa función debe migrarse y probarse en la base de pruebas antes de habilitar facturación.
+5. El almacenamiento local usa una clave fija (`ventara_pos_v1`). Debe separarse por empresa y usuario, o evitarse como fuente de verdad, para que los datos locales de una empresa no se mezclen con los de otra.
+6. La base de pruebas contiene el núcleo multiempresa (empresas, membresías, roles, permisos, catálogo de módulos y configuraciones), pero todavía no contiene las tablas operativas del POS (`ventara_accounts`, `ventara_state`) ni sus RPC. No se debe conectar el frontend actual a esta base hasta construir y verificar esa capa.
+
+## Arquitectura objetivo
+
+- Identidad global: una cuenta de autenticación por persona.
+- Membresías: una persona puede pertenecer a una o varias empresas; cada membresía determina su rol y estado.
+- Selector: después de iniciar sesión, cargar únicamente las empresas donde la persona tenga membresía activa y permitir elegir una.
+- Contexto de empresa: al seleccionar, fijar el `company_id` de sesión para todas las consultas, escrituras, archivos y consecutivos.
+- Datos operativos: inicialmente se puede conservar el estado JSON del POS en una fila por empresa, protegido por RLS. Las tablas relacionales nuevas deben incluir `company_id` y políticas equivalentes.
+- Módulos y permisos: leer la configuración desde el catálogo y asignaciones de módulos por empresa; las reglas críticas deben validarse en la base de datos, no solo ocultando botones en el navegador.
+- Superadministración: acciones separadas y auditadas; no otorgar privilegios de administrador de plataforma a usuarios normales.
+
+## Fases de trabajo
+
+### Fase 1 — aislamiento técnico
+- Crear en la base de pruebas las tablas operativas mínimas, con claves foráneas a `companies`.
+- Diseñar políticas RLS para lectura, inserción y actualización según membresía activa y rol.
+- Migrar a pruebas la reserva de consecutivos con secuencia independiente por empresa.
+- Mantener todos los datos de prueba ficticios.
+
+### Fase 2 — autenticación y selector
+- Cambiar el flujo para que, después de autenticar, se consulten todas las membresías activas.
+- Mostrar el selector de empresa si hay más de una.
+- No cargar el POS hasta que exista una empresa seleccionada y autorizada.
+- Resolver roles y módulos para esa empresa.
+
+### Fase 3 — conexión del POS
+- Sustituir el identificador de empresa único heredado por un contexto de empresa validado.
+- Aislar persistencia local por empresa/usuario.
+- Conectar primero solo lectura; después habilitar escrituras controladas.
+- Revisar ventas, inventario, clientes, crédito, compras, caja, usuarios y reportes para confirmar que todas las operaciones están dentro del contexto de empresa.
+
+### Fase 4 — pruebas de aislamiento
+- Usuario A: solo Ferretería Oliva Demo.
+- Usuario B: solo Lavadero Demo.
+- Verificar que A no pueda leer ni modificar datos de B, ni cambiando manualmente filtros o parámetros.
+- Verificar que consecutivos, módulos, roles y configuraciones sean independientes.
+- Probar además un usuario con membresía en ambas empresas.
+
+### Fase 5 — revisión antes de cualquier producción
+- Auditoría de RLS, funciones, permisos, claves, almacenamiento y registros.
+- Pruebas funcionales y de regresión de cada módulo.
+- Solo después de aprobación explícita, preparar un plan separado para migrar datos reales y cambiar el dominio. Esta fase no autoriza cambios de producción.
+
+## Criterio para avanzar
+
+No se conectará ni desplegará el POS hasta que el frontend de pruebas apunte exclusivamente al proyecto Supabase de pruebas, la capa operativa esté creada con RLS y la prueba de aislamiento entre dos usuarios sea satisfactoria.
