@@ -133,3 +133,38 @@ Criterio recomendado para el plan de migración:
 5. Las alertas RLS/grants/SECURITY DEFINER deben clasificarse una por una para no romper login ni reservas de consecutivos.
 
 **Conclusión:** hay cimientos reutilizables, pero no existe aún una implementación multiempresa completa y demostrablemente aislada. Esta rama es el espacio de diseño y pruebas; producción permanece intacta.
+
+
+## Estado de la prueba técnica (18 de diciembre de 2026)
+
+Se creó un proyecto Supabase independiente llamado `ventara-multiempresa-pruebas` (plan Free), sin importar datos ni usuarios de producción.
+
+Implementado únicamente en este proyecto de pruebas:
+- Catálogo de empresas, membresías, roles, permisos y administradores de plataforma.
+- Catálogo de módulos y configuración independiente por empresa.
+- Tabla de registros ficticios con `company_id` obligatorio.
+- RLS habilitado en las nueve tablas del prototipo.
+- Funciones auxiliares de autorización en el esquema no expuesto `private`, con `search_path` fijo y ejecución restringida.
+- Privilegios de `anon` retirados de las tablas y de los privilegios por defecto.
+- Restricción para impedir que un administrador de empresa eleve a otro usuario al rol de propietario.
+
+Empresas ficticias:
+- Ferretería Oliva Demo: ventas, inventario, crédito, compras, cuentas por pagar, caja y reportes.
+- Lavadero Demo: ventas, caja y reportes; ventas configuradas en modo de servicios.
+
+Pruebas ejecutadas en transacciones revertidas:
+- Un usuario de Ferretería solo consulta sus registros y su empresa.
+- Un usuario de Lavadero solo consulta sus registros y su empresa.
+- Un usuario no puede modificar módulos ni registros de la otra empresa.
+- La administración de módulos propios funciona y los módulos de la otra empresa permanecen aislados.
+- Un administrador no puede asignar el rol de propietario a otro usuario.
+- Tras retirar privilegios de `anon`, las pruebas de aislamiento siguen pasando.
+
+Resultado de Supabase Security Advisors en este prototipo: sin alertas (`lints: []`).
+
+Migraciones registradas:
+- `20261218161254_create_multiempresa_core_and_demo_data`
+- `20261218161314_tighten_company_admin_membership_grants`
+- `20261218161402_revoke_anon_access_from_multiempresa_tables`
+
+**Alcance y pendientes:** esto demuestra que el aislamiento de datos y la configuración modular son viables en la base de datos de prueba. Todavía no implementa ni valida el inicio de sesión visual, selector de empresas, panel de superadministrador, permisos completos por módulo en la interfaz, ni la adaptación del frontend actual. No copiar ni migrar datos de producción hasta completar esas pruebas y el plan de respaldo/restauración.
